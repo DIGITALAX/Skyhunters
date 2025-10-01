@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+body {
+  background: white;
+  color: black;
+  font-family: "Times New Roman", serif;
+  margin: 8px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
