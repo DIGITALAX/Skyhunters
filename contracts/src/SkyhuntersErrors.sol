@@ -14,8 +14,8 @@ contract SkyhuntersErrors {
     error MarketNotExpired();
     error MarketFinalized();
     error InvalidResolution();
-    error BondTooLow();
     error DisputeWindowClosed();
+    error CouncilWindowClosed();
     error AlreadyDisputed();
     error ProposalNotReady();
     error NoProposal();

@@ -51,7 +51,6 @@ export const CORE_CONTRACT_ADDRESSES: Record<number, CoreContractAddresses> = {
     council: "0x",
     market: "0x",
     proposal: "0x",
-    treasury: "0x",
   },
   [NETWORKS.LENS_MAINNET.chainId]: {
     accessControl: "0x",
@@ -59,6 +58,5 @@ export const CORE_CONTRACT_ADDRESSES: Record<number, CoreContractAddresses> = {
     mona: "0x",
     market: "0x",
     proposal: "0x",
-    treasury: "0x",
   },
 };

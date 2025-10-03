@@ -1,55 +1,210 @@
-type AdminAdded @entity(immutable: true) {
+type TokenRequirement @entity {
   id: Bytes!
-  admin: Bytes! # address
+  minAmount: BigInt!
+  tokenAddress: Bytes!
+  isNFT: Boolean!
+}
+
+type Role @entity {
+  id: Bytes!
+  threshold: BigInt!
+  role: BigInt!
+  tokens: [TokenRequirement!]
+}
+
+type Order @entity {
+  id: Bytes!
+  orderId: BigInt!
+  market: Market
+  price: BigInt!
+  amount: BigInt!
+  amountFilled: BigInt
+  filled: Boolean
+  filler: Bytes
+  maker: Bytes!
+  orderType: BigInt!
+  answer: BigInt!
+  cancelled: Boolean
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
 }
 
-type AdminRemoved @entity(immutable: true) {
+type User @entity {
   id: Bytes!
-  admin: Bytes! # address
+  marketActivity: [MarketUserBalance!]
+  winnings: [UserWinnings!]
+  proposals: [Proposal!]
+  disputes: [Proposal!]
+  blacklists: [Blacklist!]
+  penalties: [PenaltyForgive!]
+  penaltiesRecieved: [PenaltyForgive!]
+  proposalVotes: [ProposalDisputeVote!]
+  blacklistVotes: [BlacklistVote!]
+  penaltyVotes: [PenaltyForgiveVote!]
+  totalPendingRewards: BigInt
+  participationPoints: BigInt
+  firstActivityBlock: BigInt
+  eligibleDisputeCount: BigInt
+  successfulProposals: BigInt
+  successfulDisputes: BigInt
+  failedActions: BigInt
+  slashMultiplier: BigInt
+  councilRewardsClaimed: BigInt
+}
+
+type UserWinnings @entity {
+  id: Bytes!
+  market: Market
+  amount: BigInt!
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
 }
 
-type AdminRevoked @entity(immutable: true) {
+type MarketUserBalance @entity {
   id: Bytes!
+  yesShares: BigInt
+  noShares: BigInt
+  orders: [Order!]
+  winningsRedeemed: Boolean!
+  market: Market
+}
 
+type Bond @entity {
+  id: Bytes!
+  proposal: Proposal
+  monaAmount: BigInt
+  isSlashed: Boolean
+}
+
+type Proposal @entity {
+  id: Bytes!
+  proposalId: BigInt!
+  proposerBond: Bond!
+  disputeWindowEnds: BigInt!
+  councilWindowEnds: BigInt
+  disputerBond: Bond
+  yesDisputeVotes: BigInt!
+  noDisputeVotes: BigInt!
+  proposer: Bytes!
+  disputer: Bytes
+  answer: BigInt
+  disputed: Boolean
+  disputePassed: Boolean
+  finalAnswer: BigInt
+  expired: Boolean
+  votes: [ProposalDisputeVote!]
+  disputeBlockNumber: BigInt!
+  disputeBlockTimestamp: BigInt!
+  disputeTransactionHash: Bytes!
+  proposalBlockNumber: BigInt!
+  proposalBlockTimestamp: BigInt!
+  proposalTransactionHash: Bytes!
+  proposerReward: BigInt
+  disputerReward: BigInt
+}
+
+type PenaltyForgive @entity {
+  id: Bytes!
+  deadline: BigInt!
+  yesVotes: BigInt!
+  noVotes: BigInt!
+  targetUser: Bytes!
+  penaltyForgiveId: BigInt!
+  proposer: Bytes!
+  executed: Boolean
+  votes: [PenaltyForgiveVote!]
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
 }
 
-type RoleThresholdUpdated @entity(immutable: true) {
+type Blacklist @entity {
   id: Bytes!
-  role: Int! # uint8
+  market: Market
+  deadline: BigInt!
+  yesVotes: BigInt!
+  noVotes: BigInt!
+  blacklistId: BigInt!
+  proposer: Bytes!
+  executed: Boolean!
+  uri: String!
+  metadata: BlacklistMetadata
+  votes: [BlacklistVote!]
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
 }
 
-type TokenAllowlisted @entity(immutable: true) {
+type ProposalDisputeVote @entity {
   id: Bytes!
-  token: Bytes! # address
+  voted: Boolean!
+  support: Boolean!
+  voter: Bytes!
+  proposal: Proposal
+  blockNumber: BigInt!
+  blockTimestamp: BigInt!
+  transactionHash: Bytes!
+  marketId: BigInt!
+}
+
+type BlacklistVote @entity {
+  id: Bytes!
+  voted: Boolean!
+  support: Boolean!
+  blacklist: Blacklist
+  voter: Bytes!
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
 }
 
-type TokenRemovedFromAllowlist @entity(immutable: true) {
+type PenaltyForgiveVote @entity {
   id: Bytes!
-  token: Bytes! # address
+  voted: Boolean!
+  support: Boolean!
+  voter: Bytes!
+  penaltyForgive: PenaltyForgive
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
 }
 
-type TokenRequirementUpdated @entity(immutable: true) {
+type Market @entity {
   id: Bytes!
-  token: Bytes! # address
   blockNumber: BigInt!
   blockTimestamp: BigInt!
   transactionHash: Bytes!
+  marketId: BigInt!
+  creator: Bytes!
+  uri: String!
+  metadata: MarketMetadata
+  endTime: BigInt!
+  minPrice: BigInt!
+  maxPrice: BigInt!
+  precision: BigInt!
+  isFinalized: Boolean!
+  isBlacklisted: Boolean!
+  finalAnswer: BigInt!
+  totalVolume: BigInt!
+  marketFees: BigInt!
+  buyOrders: [Order!]
+  sellOrders: [Order!]
+  proposal: Proposal
+  blacklist: Blacklist
+}
+
+type MarketMetadata @entity {
+  id: String!
+  question: String!
+  source: String!
+  roundingMethod: String!
+  failoverSource: String!
+}
+
+type BlacklistMetadata @entity {
+  id: String!
+  reason: String!
+  comments: String!
 }

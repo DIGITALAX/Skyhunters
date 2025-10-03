@@ -1,13 +1,15 @@
-import { getCouncil } from "@/app/lib/subgraph/queries/getCouncil";
 import { useContext, useEffect, useState } from "react";
 import { useAccount, usePublicClient, useWalletClient } from "wagmi";
-import { Council } from "../../Common/types/common.types";
 import { AppContext } from "@/app/lib/Providers";
 import {
   getCoreContractAddresses,
   getCurrentNetwork,
 } from "@/app/lib/constants";
 import { ABIS } from "@/abis";
+import { Blacklist, Proposal } from "../../Common/types/common.types";
+import { PenaltyForgive } from "../../Manage/types/manage.types";
+import { getCouncilVotes } from "@/app/lib/subgraph/queries/getVotes";
+import { dummyCouncilVotes } from "@/app/lib/dummy";
 
 const useCouncil = () => {
   const { address } = useAccount();
@@ -16,363 +18,200 @@ const useCouncil = () => {
   const context = useContext(AppContext);
   const network = getCurrentNetwork();
   const contracts = getCoreContractAddresses(network.chainId);
-
   const [councilLoading, setCouncilLoading] = useState<boolean>(false);
-  const [council, setCouncil] = useState<Council>();
-  const [activeTab, setActiveTab] = useState<string>("decisions");
+  const [disputeVoteLoading, setDisputeVoteLoading] = useState<boolean>(false);
+  const [blacklistVoteLoading, setBlacklistVoteLoading] =
+    useState<boolean>(false);
+  const [penaltyVoteLoading, setPenaltyVoteLoading] = useState<boolean>(false);
+  const [proposePenaltyLoading, setProposePenaltyLoading] = useState<boolean>(false);
+  const [targetAddress, setTargetAddress] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<
+    "disputes" | "blacklists" | "forgive penalties"
+  >("disputes");
+  const [votes, setVotes] = useState<{
+    blacklists: Blacklist[];
+    penalties: PenaltyForgive[];
+    disputes: Proposal[];
+  }>({
+    blacklists: [],
+    penalties: [],
+    disputes: [],
+  });
 
-  const [newDecisionId, setNewDecisionId] = useState<string>("");
-  const [newDecisionAnswer, setNewDecisionAnswer] = useState<string>("");
-  const [newPenaltyTarget, setNewPenaltyTarget] = useState<string>("");
-  const [newBlacklistMarketId, setNewBlacklistMarketId] = useState<string>("");
-  const [newBlacklistReason, setNewBlacklistReason] = useState<string>("");
-  const getCouncilUser = async () => {
+  const getVotes = async () => {
     if (!address) return;
-    try {
-      const data = await getCouncil(address);
-      setCouncil(data?.data?.councils?.[0]);
-    } catch (err: any) {
-      console.error(err.message);
-    }
-  };
-
-  const proposeDecision = async () => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    if (!context?.roles?.council) {
-      context?.showError("You must have Council role to propose decisions");
-      return;
-    }
-
-    if (!newDecisionId || !newDecisionAnswer) {
-      context?.showError("Please fill all required fields");
-      return;
-    }
-
     setCouncilLoading(true);
     try {
-      const hash = await walletClient.writeContract({
-        address: contracts.council as `0x${string}`,
-        abi: ABIS.Council,
-        functionName: "proposeDecision",
-        args: [BigInt(newDecisionId), BigInt(newDecisionAnswer)],
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Decision proposed successfully!", hash);
-
-      setNewDecisionId("");
-      setNewDecisionAnswer("");
+      const blockTimestampNow = Math.floor(Date.now() / 1000);
+      // const data = await getCouncilVotes(blockTimestampNow);
+      // setVotes({
+      //   blacklists: data?.data?.blacklists || [],
+      //   penalties: data?.data?.penaltyForgives || [],
+      //   disputes: data?.data?.proposals || [],
+      // });
+      setVotes(dummyCouncilVotes as any);
     } catch (err: any) {
       console.error(err.message);
-      context?.showError(`Failed to propose decision: ${err.message}`);
     }
     setCouncilLoading(false);
   };
 
-  const voteOnDecision = async (requestId: string, support: boolean) => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    if (!context?.roles?.council) {
-      context?.showError("You must have Council role to vote");
-      return;
-    }
-
-    setCouncilLoading(true);
+  const voteOnDispute = async (proposalId: number, support: boolean) => {
+    if (!address || !walletClient || !publicClient) return;
+    setDisputeVoteLoading(true);
     try {
       const hash = await walletClient.writeContract({
         address: contracts.council as `0x${string}`,
         abi: ABIS.Council,
-        functionName: "vote",
-        args: [BigInt(requestId), support],
+        functionName: "voteOnProposalDispute",
+        args: [proposalId, support],
       });
 
       await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess(`Vote cast: ${support ? "YES" : "NO"}`, hash);
-    } catch (err: any) {
-      console.error(err.message);
-      context?.showError(`Failed to vote: ${err.message}`);
-    }
-    setCouncilLoading(false);
-  };
-
-  const executeDecision = async (requestId: string) => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    setCouncilLoading(true);
-    try {
-      const hash = await walletClient.writeContract({
-        address: contracts.council as `0x${string}`,
-        abi: ABIS.Council,
-        functionName: "executeDecision",
-        args: [BigInt(requestId)],
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Decision executed successfully!", hash);
-    } catch (err: any) {
-      console.error(err.message);
-      context?.showError(`Failed to execute decision: ${err.message}`);
-    }
-    setCouncilLoading(false);
-  };
-
-  const proposePenaltyForgiveness = async () => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    if (!context?.roles?.council) {
-      context?.showError(
-        "You must have Council role to propose penalty forgiveness"
+      context?.showSuccess(
+        `Vote cast on dispute ${support ? "in favor" : "against"}!`,
+        hash
       );
-      return;
-    }
-
-    if (!newPenaltyTarget) {
-      context?.showError("Please enter target user address");
-      return;
-    }
-
-    setCouncilLoading(true);
-    try {
-      const hash = await walletClient.writeContract({
-        address: contracts.council as `0x${string}`,
-        abi: ABIS.Council,
-        functionName: "proposePenaltyForgiveness",
-        args: [newPenaltyTarget as `0x${string}`],
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Penalty forgiveness proposed successfully!", hash);
-
-      setNewPenaltyTarget("");
+      getVotes();
     } catch (err: any) {
       console.error(err.message);
-      context?.showError(
-        `Failed to propose penalty forgiveness: ${err.message}`
-      );
+      context?.showError(`Failed to vote on dispute: ${err.message}`);
     }
-    setCouncilLoading(false);
+    setDisputeVoteLoading(false);
   };
 
-  const voteOnPenaltyForgiveness = async (voteId: string, support: boolean) => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    if (!context?.roles?.council) {
-      context?.showError("You must have Council role to vote");
-      return;
-    }
-
-    setCouncilLoading(true);
-    try {
-      const hash = await walletClient.writeContract({
-        address: contracts.council as `0x${string}`,
-        abi: ABIS.Council,
-        functionName: "votePenaltyForgiveness",
-        args: [BigInt(voteId), support],
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess(`Vote cast: ${support ? "YES" : "NO"}`, hash);
-    } catch (err: any) {
-      console.error(err.message);
-      context?.showError(`Failed to vote: ${err.message}`);
-    }
-    setCouncilLoading(false);
-  };
-
-  const executePenaltyForgiveness = async (voteId: string) => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    setCouncilLoading(true);
-    try {
-      const hash = await walletClient.writeContract({
-        address: contracts.council as `0x${string}`,
-        abi: ABIS.Council,
-        functionName: "executePenaltyForgiveness",
-        args: [BigInt(voteId)],
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Penalty forgiveness executed successfully!", hash);
-    } catch (err: any) {
-      console.error(err.message);
-      context?.showError(
-        `Failed to execute penalty forgiveness: ${err.message}`
-      );
-    }
-    setCouncilLoading(false);
-  };
-
-  const proposeMarketBlacklist = async () => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    if (!context?.roles?.blacklister) {
-      context?.showError(
-        "You must have Blacklister role to propose blacklists"
-      );
-      return;
-    }
-
-    if (!newBlacklistMarketId || !newBlacklistReason) {
-      context?.showError("Please fill all required fields");
-      return;
-    }
-
-    setCouncilLoading(true);
-    try {
-      const hash = await walletClient.writeContract({
-        address: contracts.council as `0x${string}`,
-        abi: ABIS.Council,
-        functionName: "proposeMarketBlacklist",
-        args: [BigInt(newBlacklistMarketId), newBlacklistReason],
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Market blacklist proposed successfully!", hash);
-
-      setNewBlacklistMarketId("");
-      setNewBlacklistReason("");
-    } catch (err: any) {
-      console.error(err.message);
-      context?.showError(`Failed to propose blacklist: ${err.message}`);
-    }
-    setCouncilLoading(false);
-  };
-
-  const voteOnMarketBlacklist = async (voteId: string, support: boolean) => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    if (!context?.roles?.council) {
-      context?.showError("You must have Council role to vote");
-      return;
-    }
-
-    setCouncilLoading(true);
+  const voteOnBlacklist = async (blacklistId: number, support: boolean) => {
+    if (!address || !walletClient || !publicClient) return;
+    setBlacklistVoteLoading(true);
     try {
       const hash = await walletClient.writeContract({
         address: contracts.council as `0x${string}`,
         abi: ABIS.Council,
         functionName: "voteOnMarketBlacklist",
-        args: [BigInt(voteId), support],
+        args: [blacklistId, support],
       });
 
       await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess(`Vote cast: ${support ? "YES" : "NO"}`, hash);
+      context?.showSuccess(
+        `Vote cast on blacklist ${support ? "in favor" : "against"}!`,
+        hash
+      );
+      getVotes();
     } catch (err: any) {
       console.error(err.message);
-      context?.showError(`Failed to vote: ${err.message}`);
+      context?.showError(`Failed to vote on blacklist: ${err.message}`);
     }
-    setCouncilLoading(false);
+    setBlacklistVoteLoading(false);
   };
 
-  const executeMarketBlacklist = async (voteId: string) => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
-
-    setCouncilLoading(true);
+  const voteOnPenalty = async (penaltyForgiveId: number, support: boolean) => {
+    if (!address || !walletClient || !publicClient) return;
+    setPenaltyVoteLoading(true);
     try {
       const hash = await walletClient.writeContract({
         address: contracts.council as `0x${string}`,
         abi: ABIS.Council,
-        functionName: "executeMarketBlacklist",
-        args: [BigInt(voteId)],
+        functionName: "voteOnPenaltyForgiveness",
+        args: [penaltyForgiveId, support],
       });
 
       await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Market blacklist executed successfully!", hash);
+      context?.showSuccess(
+        `Vote cast on penalty forgiveness ${support ? "in favor" : "against"}!`,
+        hash
+      );
+      getVotes();
     } catch (err: any) {
       console.error(err.message);
-      context?.showError(`Failed to execute blacklist: ${err.message}`);
+      context?.showError(
+        `Failed to vote on penalty forgiveness: ${err.message}`
+      );
     }
-    setCouncilLoading(false);
+    setPenaltyVoteLoading(false);
   };
 
-  const claimAllCouncilRewards = async () => {
-    if (!address || !walletClient || !publicClient) {
-      context?.showError("Please connect your wallet");
-      return;
-    }
+  const hasUserVoted = (item: any): boolean => {
+    if (!address || !item.votes) return false;
 
-    if (!context?.roles?.council) {
-      context?.showError("You must have Council role to claim rewards");
-      return;
-    }
+    return item.votes.some(
+      (vote: any) => vote.voter.toLowerCase() === address.toLowerCase()
+    );
+  };
 
-    setCouncilLoading(true);
+  const proposePenaltyForgiveness = async () => {
+    if (!address || !walletClient || !publicClient || !targetAddress) return;
+    setProposePenaltyLoading(true);
     try {
       const hash = await walletClient.writeContract({
         address: contracts.council as `0x${string}`,
         abi: ABIS.Council,
-        functionName: "claimAllRewards",
-        args: [],
+        functionName: "proposePenaltyForgiveness",
+        args: [targetAddress as `0x${string}`],
       });
 
       await publicClient.waitForTransactionReceipt({ hash });
-      context?.showSuccess("Council rewards claimed successfully!", hash);
+      context?.showSuccess(
+        `Penalty forgiveness proposal created for ${targetAddress}!`,
+        hash
+      );
+      setTargetAddress("");
+      getVotes();
     } catch (err: any) {
       console.error(err.message);
-      context?.showError(`Failed to claim rewards: ${err.message}`);
+      context?.showError(
+        `Failed to create penalty forgiveness proposal: ${err.message}`
+      );
     }
-    setCouncilLoading(false);
+    setProposePenaltyLoading(false);
+  };
+
+  const getTimeUntilDeadline = (deadline: string): string => {
+    const now = Math.floor(Date.now() / 1000);
+    const deadlineTime = Number(deadline);
+    const timeLeft = deadlineTime - now;
+
+    if (timeLeft <= 0) return "EXPIRED";
+
+    const days = Math.floor(timeLeft / 86400);
+    const hours = Math.floor((timeLeft % 86400) / 3600);
+    const minutes = Math.floor((timeLeft % 3600) / 60);
+
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
   };
 
   useEffect(() => {
-    if (address && !councilLoading && !council) {
-      getCouncilUser();
+    if (
+      address &&
+      !councilLoading &&
+      votes.blacklists.length < 1 &&
+      votes.penalties.length < 1 &&
+      votes.disputes.length < 1
+      // && context?.roles?.council
+    ) {
+      getVotes();
     }
-  }, [address]);
+  }, [address, context?.roles?.council]);
 
   return {
     councilLoading,
-    council,
     activeTab,
     setActiveTab,
-    newDecisionId,
-    setNewDecisionId,
-    newDecisionAnswer,
-    setNewDecisionAnswer,
-    newPenaltyTarget,
-    setNewPenaltyTarget,
-    newBlacklistMarketId,
-    setNewBlacklistMarketId,
-    newBlacklistReason,
-    setNewBlacklistReason,
-    proposeDecision,
-    voteOnDecision,
-    executeDecision,
+    votes,
+    disputeVoteLoading,
+    blacklistVoteLoading,
+    penaltyVoteLoading,
+    proposePenaltyLoading,
+    voteOnDispute,
+    voteOnBlacklist,
+    voteOnPenalty,
+    hasUserVoted,
+    getTimeUntilDeadline,
+    getVotes,
     proposePenaltyForgiveness,
-    voteOnPenaltyForgiveness,
-    executePenaltyForgiveness,
-    proposeMarketBlacklist,
-    voteOnMarketBlacklist,
-    executeMarketBlacklist,
-    claimAllCouncilRewards,
+    targetAddress,
+    setTargetAddress,
   };
 };
 

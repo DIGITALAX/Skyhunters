@@ -13,18 +13,18 @@ contract SkyhuntersAccessControl {
     bool public adminControlRevoked;
 
     mapping(address => bool) private _admins;
-    mapping(address => SkyhuntersLibrary.TokenRequirement)
-        private _tokenRequirements;
+    mapping(SkyhuntersLibrary.Role => SkyhuntersLibrary.TokenRequirement[])
+        private _roleTokenRequirements;
     mapping(SkyhuntersLibrary.Role => uint256) private _roleThresholds;
-    address[] private _allowedTokens;
 
     event AdminAdded(address indexed admin);
     event AdminRemoved(address indexed admin);
     event AdminRevoked();
-    event TokenAllowlisted(address token);
-    event TokenRemovedFromAllowlist(address token);
-    event TokenRequirementUpdated(address token);
-    event RoleThresholdUpdated(SkyhuntersLibrary.Role role);
+    event RoleRequirementsUpdated(
+        SkyhuntersLibrary.Role indexed role,
+        uint256 threshold,
+        uint256 tokenCount
+    );
 
     modifier onlyAdmin() {
         if (adminControlRevoked) {
@@ -40,10 +40,6 @@ contract SkyhuntersAccessControl {
         _admins[msg.sender] = true;
         symbol = "AC";
         name = "AccessControl";
-        _roleThresholds[SkyhuntersLibrary.Role.CREATOR] = 1;
-        _roleThresholds[SkyhuntersLibrary.Role.PROPOSER] = 1;
-        _roleThresholds[SkyhuntersLibrary.Role.BLACKLISTER] = 1;
-        _roleThresholds[SkyhuntersLibrary.Role.COUNCIL] = 1;
     }
 
     function addAdmin(address admin) external onlyAdmin {
@@ -71,32 +67,34 @@ contract SkyhuntersAccessControl {
     }
 
     function hasRole(
-        address user,
-        SkyhuntersLibrary.Role role
+        SkyhuntersLibrary.Role role,
+        address user
     ) external view returns (bool) {
-        uint256 totalValue = 0;
+        SkyhuntersLibrary.TokenRequirement[] memory requirements = _roleTokenRequirements[role];
+        uint256 threshold = _roleThresholds[role];
+        
+        if (requirements.length == 0 || threshold == 0) {
+            return false;
+        }
 
-        for (uint256 i = 0; i < _allowedTokens.length; i++) {
-            address token = _allowedTokens[i];
-            SkyhuntersLibrary.TokenRequirement memory req = _tokenRequirements[
-                token
-            ];
+        uint256 validTokenCount = 0;
 
-            if (!req.isActive) continue;
+        for (uint256 i = 0; i < requirements.length; i++) {
+            SkyhuntersLibrary.TokenRequirement memory req = requirements[i];
 
             if (req.isNFT) {
-                uint256 balance = IERC721(token).balanceOf(user);
+                uint256 balance = IERC721(req.tokenAddress).balanceOf(user);
                 if (balance >= req.minAmount) {
-                    totalValue += 1;
+                    validTokenCount++;
                 }
             } else {
-                uint256 balance = IERC20(token).balanceOf(user);
+                uint256 balance = IERC20(req.tokenAddress).balanceOf(user);
                 if (balance >= req.minAmount) {
-                    totalValue += 1;
+                    validTokenCount++;
                 }
             }
 
-            if (totalValue >= _roleThresholds[role]) {
+            if (validTokenCount >= threshold) {
                 return true;
             }
         }
@@ -104,70 +102,50 @@ contract SkyhuntersAccessControl {
         return false;
     }
 
-    function setTokenRequirement(
-        address token,
-        uint256 minAmount,
-        bool isNFT
-    ) external onlyAdmin {
-        if (minAmount == 0) {
-            revert SkyhuntersErrors.InvalidAmount();
-        }
-
-        if (token == address(0)) {
-            revert SkyhuntersErrors.InvalidAddress();
-        }
-
-        if (!_tokenRequirements[token].isActive) {
-            _allowedTokens.push(token);
-            emit TokenAllowlisted(token);
-        }
-
-        _tokenRequirements[token] = SkyhuntersLibrary.TokenRequirement({
-            minAmount: minAmount,
-            isNFT: isNFT,
-            isActive: true
-        });
-
-        emit TokenRequirementUpdated(token);
-    }
-
-    function setRoleThreshold(
+    function setRoleRequirements(
         SkyhuntersLibrary.Role role,
-        uint256 threshold
+        uint256 threshold,
+        SkyhuntersLibrary.TokenRequirement[] memory tokenRequirements
     ) external onlyAdmin {
         if (threshold == 0) {
             revert SkyhuntersErrors.InvalidAmount();
         }
-        _roleThresholds[role] = threshold;
-        emit RoleThresholdUpdated(role);
-    }
-
-    function removeToken(address token) external onlyAdmin {
-        if (!_tokenRequirements[token].isActive) {
-            revert SkyhuntersErrors.InvalidToken();
+        
+        if (threshold > tokenRequirements.length) {
+            revert SkyhuntersErrors.InvalidAmount();
         }
 
-        _tokenRequirements[token].isActive = false;
-
-        for (uint256 i = 0; i < _allowedTokens.length; i++) {
-            if (_allowedTokens[i] == token) {
-                _allowedTokens[i] = _allowedTokens[_allowedTokens.length - 1];
-                _allowedTokens.pop();
-                break;
+        for (uint256 i = 0; i < tokenRequirements.length; i++) {
+            if (tokenRequirements[i].tokenAddress == address(0)) {
+                revert SkyhuntersErrors.InvalidAddress();
+            }
+            if (tokenRequirements[i].minAmount == 0) {
+                revert SkyhuntersErrors.InvalidAmount();
             }
         }
 
-        emit TokenRemovedFromAllowlist(token);
+        delete _roleTokenRequirements[role];
+        
+        for (uint256 i = 0; i < tokenRequirements.length; i++) {
+            _roleTokenRequirements[role].push(tokenRequirements[i]);
+        }
+
+        _roleThresholds[role] = threshold;
+
+        emit RoleRequirementsUpdated(role, threshold, tokenRequirements.length);
     }
 
     function isAdmin(address _address) public view returns (bool) {
         return _admins[_address];
     }
 
-    function getTokenRequirements(
-        address token
-    ) external view returns (SkyhuntersLibrary.TokenRequirement memory) {
-        return _tokenRequirements[token];
+    function getRoleRequirements(
+        SkyhuntersLibrary.Role role
+    ) external view returns (
+        SkyhuntersLibrary.TokenRequirement[] memory tokenRequirements,
+        uint256 threshold
+    ) {
+        return (_roleTokenRequirements[role], _roleThresholds[role]);
     }
 
     function getRoleThreshold(
@@ -176,7 +154,9 @@ contract SkyhuntersAccessControl {
         return _roleThresholds[role];
     }
 
-    function getAllowedTokens() external view returns (address[] memory) {
-        return _allowedTokens;
+    function getRoleTokens(
+        SkyhuntersLibrary.Role role
+    ) external view returns (SkyhuntersLibrary.TokenRequirement[] memory) {
+        return _roleTokenRequirements[role];
     }
 }

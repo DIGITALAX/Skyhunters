@@ -6,29 +6,23 @@ import "./SkyhuntersErrors.sol";
 import "./SkyhuntersLibrary.sol";
 import "./SkyhuntersMarkets.sol";
 import "./SkyhuntersCouncil.sol";
-import "./SkyhuntersTreasury.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract SkyhuntersProposal {
     SkyhuntersAccessControl public accessControl;
     SkyhuntersMarkets public markets;
     SkyhuntersCouncil public council;
-    SkyhuntersTreasury public treasury;
     IERC20 public monaToken;
-    uint256 private _defaultLivenessWindow;
-    uint256 private _escalationWindow;
+    uint256 private _disputeWindow;
+    uint256 private _councilWindow;
     uint256 private _baseBondAmount;
-    uint256 private _bondScalingFactor;
     uint256 private _bondCounter;
+    uint256 private _totalBondsHeld;
 
     mapping(uint256 => SkyhuntersLibrary.Proposal) private _proposals;
-    mapping(uint256 => bool) private _escalatedToCouncil;
-    mapping(uint256 => uint256) private _escalationDeadlines;
     mapping(uint256 => SkyhuntersLibrary.Bond) private _bonds;
-    mapping(address => uint256) private _successfulProposals;
-    mapping(address => uint256) private _successfulDisputes;
-    mapping(address => uint256) private _failedActions;
-    mapping(address => uint256) private _slashMultiplier;
+    mapping(address => SkyhuntersLibrary.Reputation) private _reputations;
+    mapping(address => SkyhuntersLibrary.Dispute) private _disputes;
 
     modifier onlyAdmin() {
         if (!accessControl.isAdmin(msg.sender)) {
@@ -39,60 +33,80 @@ contract SkyhuntersProposal {
 
     modifier onlyProposer() {
         if (
-            !accessControl.hasRole(msg.sender, SkyhuntersLibrary.Role.PROPOSER)
+            !accessControl.hasRole(SkyhuntersLibrary.Role.PROPOSER, msg.sender)
         ) {
             revert SkyhuntersErrors.Unauthorized();
         }
         _;
     }
 
+    modifier onlyCouncilContract() {
+        if (msg.sender != address(council)) {
+            revert SkyhuntersErrors.Unauthorized();
+        }
+        _;
+    }
+
     event ProposalCreated(
-        uint256 indexed requestId,
+        uint256 indexed proposalId,
         address indexed proposer,
         uint8 answer
     );
-    event ProposalDisputed(uint256 indexed requestId, address indexed disputer);
-    event BondParametersUpdated(uint256 baseBond, uint256 scalingFactor);
-    event TreasuryUpdated(address indexed newTreasury);
-    event ProposalResolved(uint256 indexed requestId, uint256 finalAnswer);
+    event ProposalDisputed(
+        uint256 indexed proposalId,
+        address indexed disputer
+    );
+    event BondParametersUpdated(uint256 baseBond);
+    event ProposalResolved(
+        uint256 indexed proposalId,
+        uint256 reward,
+        uint8 finalAnswer
+    );
 
     constructor(
         address _accessControl,
         address _markets,
-        address _treasury,
         address _monaToken,
-        uint256 livenessWindow,
-        uint256 escalationWindow
+        uint256 disputeWindow,
+        uint256 councilWindow
     ) {
         accessControl = SkyhuntersAccessControl(_accessControl);
         markets = SkyhuntersMarkets(_markets);
-        treasury = SkyhuntersTreasury(_treasury);
         monaToken = IERC20(_monaToken);
-        _defaultLivenessWindow = livenessWindow;
-        _escalationWindow = escalationWindow;
+        _disputeWindow = disputeWindow;
+        _councilWindow = councilWindow;
         _baseBondAmount = 1 * 10 ** 18;
-        _bondScalingFactor = 10000;
         _bondCounter = 0;
+        _totalBondsHeld = 0;
     }
 
-    function proposeAnswer(
+    function createProposal(
         uint256 marketId,
-        uint8 answer,
-        uint256 monaAmount
+        uint256 monaAmount,
+        uint8 answer
     ) external onlyProposer {
         if (_proposals[marketId].proposer != address(0))
             revert SkyhuntersErrors.AlreadyExists();
         if (answer > 1) revert SkyhuntersErrors.InvalidResolution();
+
+        if (_reputations[msg.sender].firstActivityBlock == 0) {
+            _reputations[msg.sender].firstActivityBlock = block.timestamp;
+        }
 
         uint256 bondId = _createBond(monaAmount);
         _proposals[marketId] = SkyhuntersLibrary.Proposal({
             proposer: msg.sender,
             answer: answer,
             proposerBondId: bondId,
-            livenessEnds: block.timestamp + _defaultLivenessWindow,
+            disputeWindowEnds: block.timestamp + _disputeWindow,
+            councilWindowEnds: 0,
             disputed: false,
             disputer: address(0),
-            disputerBondId: 0
+            disputerBondId: 0,
+            disputePassed: false,
+            yesDisputeVotes: 0,
+            noDisputeVotes: 0,
+            voters: new address[](0)
         });
 
         emit ProposalCreated(marketId, msg.sender, answer);
@@ -102,152 +116,181 @@ contract SkyhuntersProposal {
         if (monaAmount == 0) revert SkyhuntersErrors.InvalidAmount();
 
         monaToken.transferFrom(msg.sender, address(this), monaAmount);
+        _totalBondsHeld += monaAmount;
 
         _bondCounter++;
 
         _bonds[_bondCounter] = SkyhuntersLibrary.Bond({
             monaAmount: monaAmount,
-            nftAddresses: new address[](0),
-            nftTokenIds: new uint256[](0),
             isSlashed: false
         });
 
         return _bondCounter;
     }
 
-    function disputeProposal(uint256 marketId, uint256 monaAmount) external {
-        SkyhuntersLibrary.Proposal storage proposal = _proposals[marketId];
+    function disputeProposal(uint256 proposalId) external {
+        SkyhuntersLibrary.Proposal storage proposal = _proposals[proposalId];
 
         if (proposal.proposer == address(0))
             revert SkyhuntersErrors.NoProposal();
         if (proposal.disputed) revert SkyhuntersErrors.AlreadyDisputed();
-        if (block.timestamp > proposal.livenessEnds)
+        if (block.timestamp > proposal.disputeWindowEnds)
             revert SkyhuntersErrors.DisputeWindowClosed();
 
-        if (_bonds[proposal.proposerBondId].monaAmount != monaAmount)
-            revert SkyhuntersErrors.BondTooLow();
+        if (_reputations[msg.sender].firstActivityBlock == 0) {
+            _reputations[msg.sender].firstActivityBlock = block.timestamp;
+        }
 
-        uint256 bondId = _createBond(monaAmount);
+        uint256 bondId = _createBond(
+            _bonds[proposal.proposerBondId].monaAmount
+        );
 
         proposal.disputed = true;
         proposal.disputer = msg.sender;
         proposal.disputerBondId = bondId;
+        proposal.councilWindowEnds = block.timestamp + _councilWindow;
 
-        _escalatedToCouncil[marketId] = true;
-        _escalationDeadlines[marketId] = block.timestamp + _escalationWindow;
-        council.proposeDecision(marketId, proposal.answer == 1 ? 0 : 1);
-        emit ProposalDisputed(marketId, msg.sender);
+        _disputes[msg.sender] = SkyhuntersLibrary.Dispute({
+            timestamp: block.timestamp,
+            proposalId: proposalId,
+            participated: false
+        });
+        emit ProposalDisputed(proposalId, msg.sender);
     }
 
-    function settleExpiredDispute(uint256 marketId) external {
-        SkyhuntersLibrary.Proposal storage proposal = _proposals[marketId];
+    function updateVoteCount(
+        uint256 proposalId,
+        address voter,
+        bool support
+    ) external onlyCouncilContract {
+        SkyhuntersLibrary.Proposal storage proposal = _proposals[proposalId];
+
+        if (proposal.proposer == address(0))
+            revert SkyhuntersErrors.NoProposal();
+
+        if (support) {
+            proposal.yesDisputeVotes++;
+        } else {
+            proposal.noDisputeVotes++;
+        }
+
+        proposal.voters.push(voter);
+    }
+
+    function settleExpiredDispute(uint256 proposalId) external {
+        SkyhuntersLibrary.Proposal storage proposal = _proposals[proposalId];
 
         if (proposal.proposer == address(0))
             revert SkyhuntersErrors.NoProposal();
         if (!proposal.disputed) revert SkyhuntersErrors.InvalidResolution();
-        if (!_escalatedToCouncil[marketId])
-            revert SkyhuntersErrors.InvalidResolution();
-        if (block.timestamp <= _escalationDeadlines[marketId])
+        if (block.timestamp <= proposal.councilWindowEnds)
             revert SkyhuntersErrors.ProposalNotReady();
 
         _refundBond(proposal.proposerBondId, proposal.proposer);
         _refundBond(proposal.disputerBondId, proposal.disputer);
 
-        council.processExpiredDisputeParticipation(marketId);
-        markets.finalize(marketId, proposal.answer);
+        council.processExpiredDisputeParticipation(proposalId);
+        markets.finalize(proposalId, proposal.answer);
 
-        emit ProposalResolved(marketId, proposal.answer);
+        emit ProposalResolved(proposalId, 0, proposal.answer);
     }
 
-    function settleUndisputed(uint256 marketId) external {
-        SkyhuntersLibrary.Proposal storage proposal = _proposals[marketId];
+    function settleUndisputed(uint256 proposalId) external {
+        SkyhuntersLibrary.Proposal storage proposal = _proposals[proposalId];
 
         if (proposal.proposer == address(0))
             revert SkyhuntersErrors.NoProposal();
         if (proposal.disputed) revert SkyhuntersErrors.AlreadyDisputed();
-        if (block.timestamp < proposal.livenessEnds)
+        if (block.timestamp < proposal.disputeWindowEnds)
             revert SkyhuntersErrors.ProposalNotReady();
 
+        markets.finalize(proposalId, proposal.answer);
+
         _refundBond(proposal.proposerBondId, proposal.proposer);
+        _reputations[proposal.proposer].successfulProposals++;
 
-        _successfulProposals[proposal.proposer]++;
+        uint256 rewardPercentage = _calculateRewardPercentage(
+            proposal.proposer,
+            block.timestamp - markets.getMarket(proposalId).endTime
+        );
+        if (rewardPercentage > 0) {
+            uint256 reward = markets.withdrawReward(
+                proposalId,
+                proposal.proposer,
+                rewardPercentage
+            );
 
-        uint256 reward = _calculateMarketReward(marketId, proposal.proposer);
-
-        if (reward > 0) {
-            treasury.withdraw(proposal.proposer, reward);
+            emit ProposalResolved(proposalId, reward, proposal.answer);
         }
-
-        markets.finalize(marketId, proposal.answer);
-
-        emit ProposalResolved(marketId, proposal.answer);
     }
 
-    function resolveDispute(
-        uint256 requestId,
-        uint256 finalAnswer,
-        bool proposerWins
-    ) external {
-        SkyhuntersLibrary.Proposal storage proposal = _proposals[requestId];
+    function resolveDispute(uint256 proposalId) external onlyCouncilContract {
+        SkyhuntersLibrary.Proposal storage proposal = _proposals[proposalId];
 
         if (proposal.proposer == address(0))
             revert SkyhuntersErrors.NoProposal();
         if (!proposal.disputed) revert SkyhuntersErrors.InvalidResolution();
+        uint256 reward;
+        uint8 finalAnswer;
+        bool proposerWins;
 
-        if (_escalatedToCouncil[requestId]) {
-            if (
-                msg.sender != address(council) &&
-                !accessControl.isAdmin(msg.sender)
-            ) {
-                revert SkyhuntersErrors.Unauthorized();
-            }
+        if (proposal.yesDisputeVotes > proposal.noDisputeVotes) {
+            finalAnswer = proposal.answer;
+            proposerWins = false;
         } else {
-            if (!accessControl.isAdmin(msg.sender)) {
-                revert SkyhuntersErrors.Unauthorized();
-            }
+            finalAnswer = proposal.answer == 1 ? 0 : 1;
+            proposerWins = true;
         }
 
         if (proposerWins) {
             _refundBond(proposal.proposerBondId, proposal.proposer);
             _slashBond(proposal.disputerBondId, proposal.proposer);
 
-            _successfulProposals[proposal.proposer]++;
-            _failedActions[proposal.disputer]++;
+            _reputations[proposal.proposer].successfulProposals++;
+            _reputations[proposal.disputer].failedActions++;
 
-            if (_slashMultiplier[proposal.disputer] < 50) {
-                _slashMultiplier[proposal.disputer] += 10;
+            if (_reputations[proposal.disputer].slashMultiplier < 50) {
+                _reputations[proposal.disputer].slashMultiplier += 10;
             }
 
-            uint256 reward = _calculateMarketReward(
-                requestId,
-                proposal.proposer
+            uint256 rewardPercentage = _calculateRewardPercentage(
+                proposal.proposer,
+                block.timestamp - markets.getMarket(proposalId).endTime
             );
-            if (reward > 0) {
-                treasury.withdraw(proposal.proposer, reward);
+            if (rewardPercentage > 0) {
+                reward = markets.withdrawReward(
+                    proposalId,
+                    proposal.proposer,
+                    rewardPercentage
+                );
             }
         } else {
             _refundBond(proposal.disputerBondId, proposal.disputer);
             _slashBond(proposal.proposerBondId, proposal.disputer);
 
-            _successfulDisputes[proposal.disputer]++;
-            _failedActions[proposal.proposer]++;
+            _reputations[proposal.disputer].successfulDisputes++;
+            _reputations[proposal.proposer].failedActions++;
 
-            if (_slashMultiplier[proposal.proposer] < 50) {
-                _slashMultiplier[proposal.proposer] += 10;
+            if (_reputations[proposal.proposer].slashMultiplier < 50) {
+                _reputations[proposal.proposer].slashMultiplier += 10;
             }
 
-            uint256 reward = _calculateMarketReward(
-                requestId,
-                proposal.disputer
+            uint256 rewardPercentage = _calculateRewardPercentage(
+                proposal.disputer,
+                block.timestamp - markets.getMarket(proposalId).endTime
             );
-            if (reward > 0) {
-                treasury.withdraw(proposal.disputer, reward);
+            if (rewardPercentage > 0) {
+                reward = markets.withdrawReward(
+                    proposalId,
+                    proposal.disputer,
+                    rewardPercentage
+                );
             }
         }
 
-        markets.finalize(requestId, finalAnswer);
+        markets.finalize(proposalId, finalAnswer);
 
-        emit ProposalResolved(requestId, finalAnswer);
+        emit ProposalResolved(proposalId, reward, finalAnswer);
     }
 
     function _refundBond(uint256 bondId, address recipient) internal {
@@ -255,7 +298,9 @@ contract SkyhuntersProposal {
         if (bond.monaAmount == 0) revert SkyhuntersErrors.BondNotFound();
         if (bond.isSlashed) revert SkyhuntersErrors.BondAlreadySlashed();
 
-        monaToken.transfer(recipient, bond.monaAmount);
+        uint256 amount = bond.monaAmount;
+        _totalBondsHeld -= amount;
+        monaToken.transfer(recipient, amount);
 
         delete _bonds[bondId];
     }
@@ -265,22 +310,34 @@ contract SkyhuntersProposal {
         if (bond.monaAmount == 0) revert SkyhuntersErrors.BondNotFound();
         if (bond.isSlashed) revert SkyhuntersErrors.BondAlreadySlashed();
 
+        uint256 amount = bond.monaAmount;
+        _totalBondsHeld -= amount;
         bond.isSlashed = true;
-        monaToken.transfer(recipient, bond.monaAmount);
+        monaToken.transfer(recipient, amount);
     }
 
     function setCouncil(address _council) external onlyAdmin {
         council = SkyhuntersCouncil(_council);
     }
 
-    function setLivenessWindow(uint256 livenessWindow) external onlyAdmin {
-        if (livenessWindow == 0) revert SkyhuntersErrors.InvalidAmount();
-        _defaultLivenessWindow = livenessWindow;
+    function setWindows(
+        uint256 disputeWindow,
+        uint256 councilWindow
+    ) external onlyAdmin {
+        if (disputeWindow == 0 || councilWindow == 0)
+            revert SkyhuntersErrors.InvalidAmount();
+        _councilWindow = councilWindow;
+        _disputeWindow = disputeWindow;
     }
 
-    function setEscalationWindow(uint256 escalationWindow) external onlyAdmin {
-        if (escalationWindow == 0) revert SkyhuntersErrors.InvalidAmount();
-        _escalationWindow = escalationWindow;
+    function setBondParameters(uint256 baseBond) external onlyAdmin {
+        if (baseBond == 0) revert SkyhuntersErrors.InvalidAmount();
+        _baseBondAmount = baseBond;
+        emit BondParametersUpdated(baseBond);
+    }
+
+    function resetSlashPenalty(address user) external onlyCouncilContract {
+        _reputations[user].slashMultiplier = 0;
     }
 
     function setMarkets(address _markets) external onlyAdmin {
@@ -292,34 +349,10 @@ contract SkyhuntersProposal {
         accessControl = SkyhuntersAccessControl(_accessControl);
     }
 
-    function getProposal(
-        uint256 requestId
-    ) external view returns (SkyhuntersLibrary.Proposal memory) {
-        return _proposals[requestId];
-    }
-
-    function isEscalated(uint256 requestId) external view returns (bool) {
-        return _escalatedToCouncil[requestId];
-    }
-
-    function getEscalationDeadline(
-        uint256 requestId
-    ) external view returns (uint256) {
-        return _escalationDeadlines[requestId];
-    }
-
-    function getTimeWindows() external view returns (uint256, uint256) {
-        return (_defaultLivenessWindow, _escalationWindow);
-    }
-
-    function _calculateMarketReward(
-        uint256 marketId,
-        address user
+    function _calculateRewardPercentage(
+        address user,
+        uint256 timeSinceExpiry
     ) internal view returns (uint256) {
-        SkyhuntersLibrary.Market memory market = markets.getMarket(marketId);
-        if (market.creator == address(0)) return 0;
-        uint256 timeSinceExpiry = block.timestamp - market.endTime;
-
         uint256 basePercentage;
         if (timeSinceExpiry <= 1 hours) {
             basePercentage = 1000;
@@ -333,66 +366,37 @@ contract SkyhuntersProposal {
             basePercentage = 100;
         }
 
-        if (_slashMultiplier[user] > 0) {
+        if (_reputations[user].slashMultiplier > 0) {
             basePercentage =
-                (basePercentage * (100 - _slashMultiplier[user])) /
+                (basePercentage * (100 - _reputations[user].slashMultiplier)) /
                 100;
         }
 
-        uint256 successCount = _successfulProposals[user] +
-            _successfulDisputes[user];
+        uint256 successCount = _reputations[user].successfulProposals +
+            _reputations[user].successfulDisputes;
         if (successCount >= 10) {
             basePercentage = (basePercentage * 150) / 100;
         } else if (successCount >= 5) {
             basePercentage = (basePercentage * 125) / 100;
         }
 
-        uint256 reward = (market.marketFees * basePercentage) / 10000;
-
-        return reward;
+        return basePercentage;
     }
 
-    function setTreasury(address _treasury) external onlyAdmin {
-        treasury = SkyhuntersTreasury(_treasury);
+    function getProposal(
+        uint256 proposalId
+    ) external view returns (SkyhuntersLibrary.Proposal memory) {
+        return _proposals[proposalId];
     }
 
-    function setBondParameters(
-        uint256 baseBond,
-        uint256 scalingFactor
-    ) external onlyAdmin {
-        if (baseBond == 0) revert SkyhuntersErrors.InvalidAmount();
-        _baseBondAmount = baseBond;
-        _bondScalingFactor = scalingFactor;
-        emit BondParametersUpdated(baseBond, scalingFactor);
-    }
-
-    function resetSlashPenalty(address user) external {
-        if (msg.sender != address(council)) {
-            revert SkyhuntersErrors.Unauthorized();
-        }
-        _slashMultiplier[user] = 0;
-    }
-
-    function getSlashPenalty(address user) external view returns (uint256) {
-        return _slashMultiplier[user];
+    function getTimeWindows() external view returns (uint256, uint256) {
+        return (_disputeWindow, _councilWindow);
     }
 
     function getUserReputation(
         address user
-    )
-        external
-        view
-        returns (
-            uint256 successfulProposals,
-            uint256 successfulDisputes,
-            uint256 failedActions
-        )
-    {
-        return (
-            _successfulProposals[user],
-            _successfulDisputes[user],
-            _failedActions[user]
-        );
+    ) external view returns (SkyhuntersLibrary.Reputation memory) {
+        return _reputations[user];
     }
 
     function getBond(
@@ -409,7 +413,7 @@ contract SkyhuntersProposal {
         return _bondCounter;
     }
 
-    function getBondScalingFactor() external view returns (uint256) {
-        return _bondScalingFactor;
+    function getTotalBondsHeld() external view returns (uint256) {
+        return _totalBondsHeld;
     }
 }

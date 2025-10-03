@@ -16,29 +16,146 @@ dataSources:
       apiVersion: 0.0.9
       language: wasm/assemblyscript
       entities:
-        - AdminAdded
-        - AdminRemoved
-        - AdminRevoked
-        - RoleThresholdUpdated
-        - TokenAllowlisted
-        - TokenRemovedFromAllowlist
-        - TokenRequirementUpdated
+        - Role
+        - TokenRequirement
       abis:
         - name: AccessControl
           file: ./abis/AccessControl.json
       eventHandlers:
-        - event: AdminAdded(indexed address)
-          handler: handleAdminAdded
-        - event: AdminRemoved(indexed address)
-          handler: handleAdminRemoved
-        - event: AdminRevoked()
-          handler: handleAdminRevoked
-        - event: RoleThresholdUpdated(uint8)
-          handler: handleRoleThresholdUpdated
-        - event: TokenAllowlisted(address)
-          handler: handleTokenAllowlisted
-        - event: TokenRemovedFromAllowlist(address)
-          handler: handleTokenRemovedFromAllowlist
-        - event: TokenRequirementUpdated(address)
-          handler: handleTokenRequirementUpdated
+        - event: RoleRequirementsUpdated(indexed uint8,uint256,uint256)
+          handler: handleRoleRequirementsUpdated
       file: ./src/access-control.ts
+  - kind: ethereum
+    name: Markets
+    network: lens-testnet
+    source:
+      address: "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+      abi: Markets
+      startBlock: 4120053
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      entities:
+        - Market
+        - Order
+        - User
+        - UserWinnings
+        - MarketUserBalance
+        - MarketMetadata
+      abis:
+        - name: Markets
+          file: ./abis/Markets.json
+      eventHandlers:
+        - event: MarketCreated(indexed uint256,indexed address)
+          handler: handleMarketCreated
+        - event: MarketFinalized(indexed uint256,uint8)
+          handler: handleMarketFinalized
+        - event: OrderCancelled(indexed uint256,indexed address)
+          handler: handleOrderCancelled
+        - event: OrderMatched(indexed uint256,indexed uint256,indexed address,uint256)
+          handler: handleOrderMatched
+        - event: OrderPlaced(indexed uint256,indexed uint256,indexed
+            address,uint8,uint8,uint256,uint256)
+          handler: handleOrderPlaced
+        - event: WinningsRedeemed(indexed uint256,indexed address,uint256)
+          handler: handleWinningsRedeemed
+        - event: SharesMinted(indexed uint256,indexed address,uint256)
+          handler: handleSharesMinted
+        - event: SharesBurned(indexed uint256,indexed address,uint256)
+          handler: handleSharesBurned
+      file: ./src/markets.ts
+  - kind: ethereum
+    name: Proposal
+    network: lens-testnet
+    source:
+      address: "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+      abi: Proposal
+      startBlock: 4120053
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      entities:
+        - Proposal
+      abis:
+        - name: Proposal
+          file: ./abis/Proposal.json
+        - name: Markets
+          file: ./abis/Markets.json
+      eventHandlers:
+        - event: ProposalCreated(indexed uint256,indexed address,uint8)
+          handler: handleProposalCreated
+        - event: ProposalDisputed(indexed uint256,indexed address)
+          handler: handleProposalDisputed
+        - event: ProposalResolved(indexed uint256,uint256,uint8)
+          handler: handleProposalResolved
+      file: ./src/proposal.ts
+  - kind: ethereum
+    name: Council
+    network: lens-testnet
+    source:
+      address: "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+      abi: Council
+      startBlock: 4120053
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      entities:
+        - PenaltyForgive
+        - Blacklist
+        - ProposalDisputeVote
+        - BlacklistVote
+        - PenaltyForgiveVote
+        - BlacklistMetadata
+      abis:
+        - name: Council
+          file: ./abis/Council.json
+        - name: Proposal
+          file: ./abis/Proposal.json
+      eventHandlers:
+        - event: ProposalDisputeVoteCast(indexed uint256)
+          handler: handleProposalDisputeVoteCast
+        - event: ExpiredProposalDisputeProcessed(indexed uint256)
+          handler: handleExpiredProposalDisputeProcessed
+        - event: BlacklistProposed(indexed uint256)
+          handler: handleBlacklistProposed
+        - event: BlacklistVoteCast(indexed uint256)
+          handler: handleBlacklistVoteCast
+        - event: BlacklistExecuted(indexed uint256)
+          handler: handleBlacklistExecuted
+        - event: PenaltyForgiveProposed(indexed uint256)
+          handler: handlePenaltyForgiveProposed
+        - event: PenaltyForgiveVoteCast(indexed uint256)
+          handler: handlePenaltyForgiveVoteCast
+        - event: PenaltyForgiveExecuted(indexed uint256)
+          handler: handlePenaltyForgiveExecuted
+        - event: RewardsClaimed(address,uint256,uint256)
+          handler: handleRewardsClaimed
+      file: ./src/council.ts
+templates:
+  - name: MarketMetadata
+    kind: file/ipfs
+    mapping:
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      file: ./src/ds-handlers.ts
+      handler: handleMarketMetadata
+      entities:
+        - MarketMetadata
+      abis:
+        - name: AccessControl
+          file: ./abis/AccessControl.json
+  - name: BlacklistMetadata
+    kind: file/ipfs
+    mapping:
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      file: ./src/ds-handlers.ts
+      handler: handleBlacklistMetadata
+      entities:
+        - BlacklistMetadata
+      abis:
+        - name: AccessControl
+          file: ./abis/AccessControl.json

@@ -2,680 +2,257 @@
 
 import useMarket from "@/app/components/Market/hooks/useMarket";
 import { useParams } from "next/navigation";
-import { formatEther } from "viem";
 import { getCurrentNetwork } from "@/app/lib/constants";
-import { useContext } from "react";
-import { AppContext } from "@/app/lib/Providers";
+import MarketDetails from "@/app/components/Market/modules/MarketDetails";
+import Proposal from "@/app/components/Market/modules/Proposal";
+import Blacklist from "@/app/components/Market/modules/Blacklist";
+import Orders from "@/app/components/Market/modules/Orders";
 
 export default function Market() {
   const { marketId } = useParams();
   const network = getCurrentNetwork();
-  const context = useContext(AppContext);
   const {
     marketLoading,
     market,
-    executeLoading,
-    createProposal,
-    disputeProposal,
-    settleExpiredDispute,
-    voteOnProposal,
-    executeDecision,
-    proposeBlacklist,
-    voteOnBlacklist,
-    executeBlacklist,
-    proposalLoading,
-    timeUntilEnd,
-    daysLeft,
-    hoursLeft,
-    minutesLeft,
-    setOrderType,
-    orderType,
-    amount,
-    setAmount,
-    price,
-    setPrice,
+    orderLoading,
+    setOrderValues,
+    approved,
+    orderValues,
     handlePlaceOrder,
-    side,
-    setSide,
-    setOutcome,
-    outcome,
-    proposalAnswer,
-    setProposalAnswer,
-    proposalMonaAmount,
-    setProposalMonaAmount,
-    disputeMonaAmount,
-    setDisputeMonaAmount,
-    blacklistReason,
-    setBlacklistReason,
-    canSettle,
+    approveMonaSpending,
+    getMarketInfo,
+    cancelOrder,
+    splitPosition,
+    mergePositions,
+    ordersTab,
+    setOrdersTab,
+    splitAmount,
+    setSplitAmount,
+    mergeAmount,
+    setMergeAmount,
   } = useMarket(Number(marketId));
 
   if (marketLoading)
     return (
-      <div className="border-2 border-gray-400 p-4 bg-gray-100">Loading...</div>
+      <div className="border-2 border-black p-4 bg-gray-100">
+        Loading market data...
+      </div>
     );
   if (!market)
     return (
-      <div className="border-2 border-gray-400 p-4 bg-gray-100">
-        Market not found
+      <div className="border-2 border-black p-4 bg-gray-100">
+        ERROR: Market not found
       </div>
     );
 
   return (
-    <main className="border-2 border-gray-400 p-4 bg-gray-100 min-h-screen">
-      <div className="border border-gray-400 bg-white p-3 mb-3">
-        <h1 className="text-lg font-bold text-blue-800 mb-2">
-          {market.question}
-        </h1>
+    <main className="border-2 border-black p-4 bg-gray-100 min-h-screen">
+      <MarketDetails market={market} network={network} />
+       <Proposal
+          market={market}
+          network={network}
+          getMarketInfo={getMarketInfo}
+        />
+      {market.blacklist && (
+        <Blacklist
+          market={market}
+          network={network}
+          getMarketInfo={getMarketInfo}
+        />
+      )}
 
-        <div className="text-sm space-y-1 border-t border-gray-300 pt-2">
+      <div className="border-2 border-black bg-white p-3 mb-4">
+        <h2 className="text-lg font-bold text-black mb-3">
+          SPLIT/MERGE POSITIONS
+        </h2>
+
+        <div className="grid grid-cols-2 gap-4">
           <div>
-            Creator:{" "}
-            <a
-              href={`${network.blockExplorer}/address/${market.creator}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 hover:underline"
+            <div className="font-bold text-xs mb-1">SPLIT POSITION</div>
+            <div className="text-xs text-gray-600 mb-2">
+              Convert MONA to YES + NO shares
+            </div>
+            <input
+              type="text"
+              placeholder="Amount (MONA)"
+              value={splitAmount}
+              onChange={(e) => setSplitAmount(e.target.value)}
+              className="w-full p-2 border-2 border-black mb-2 text-xs"
+            />
+            <button
+              onClick={() => splitPosition(splitAmount)}
+              disabled={orderLoading || !splitAmount}
+              className="w-full bg-gray-200 text-black py-1 disabled:opacity-50 text-xs border-2"
+             
             >
-              {market.creator.slice(0, 6)}...{market.creator.slice(-4)}
-            </a>
+              {orderLoading ? "Splitting..." : "Split Position"}
+            </button>
           </div>
-          <div>Volume: {formatEther(BigInt(market.totalVolume))} MONA</div>
-          <div>Fees: {formatEther(BigInt(market.marketFees))} MONA</div>
+
           <div>
-            Created:{" "}
-            {new Date(parseInt(market.blockTimestamp) * 1000).toLocaleString()}{" "}
-            |{" "}
-            <a
-              href={`${network.blockExplorer}/tx/${market.transactionHash}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 hover:underline"
+            <div className="font-bold text-xs mb-1">MERGE POSITIONS</div>
+            <div className="text-xs text-gray-600 mb-2">
+              Convert YES + NO shares to MONA
+            </div>
+            <input
+              type="text"
+              placeholder="Amount (shares)"
+              value={mergeAmount}
+              onChange={(e) => setMergeAmount(e.target.value)}
+              className="w-full p-2 border-2 border-black mb-2 text-xs"
+            />
+            <button
+              onClick={() => mergePositions(mergeAmount)}
+              disabled={orderLoading || !mergeAmount}
+              className="w-full bg-gray-200 text-black py-1 disabled:opacity-50 text-xs border-2"
+             
             >
-              TX: {market.transactionHash.slice(0, 6)}...
-              {market.transactionHash.slice(-4)}
-            </a>
-          </div>
-          <div className="font-bold">
-            {market.isFinalized ? (
-              <span>
-                FINALIZED: {market.finalAnswer === "1" ? "YES" : "NO"}
-              </span>
-            ) : market.isBlacklisted ? (
-              <span>BLACKLISTED</span>
-            ) : timeUntilEnd > 0 ? (
-              <span>
-                Ends in: {daysLeft}d {hoursLeft}h {minutesLeft}m
-              </span>
-            ) : (
-              <span>ENDED - Awaiting Resolution</span>
-            )}
+              {orderLoading ? "Merging..." : "Merge Positions"}
+            </button>
           </div>
         </div>
       </div>
 
-      {market.proposal && (
-        <div className="border border-gray-400 bg-white p-2 mb-3 text-sm">
-          <div className="font-bold mb-1">ACTIVE PROPOSAL</div>
-          <div>Proposer: {market.proposal.proposer.slice(0, 8)}...</div>
-          <div>Answer: {market.proposal.answer === "1" ? "YES" : "NO"}</div>
-          <div>
-            Bond Amount: {formatEther(BigInt(market.proposal.proposerBondId))}{" "}
-            MONA
-          </div>
-          <div>
-            Expires:{" "}
-            {new Date(
-              parseInt(market.proposal.livenessEnds) * 1000
-            ).toLocaleString()}
-          </div>
-
-          {market.proposal.disputed ? (
-            <div className="mt-1">
-              DISPUTED by {market.proposal.disputer.slice(0, 8)}...
-              <div>
-                Dispute Bond:{" "}
-                {formatEther(BigInt(market.proposal.disputerBondId))} MONA
-              </div>
-              {market.isEscalated && <div>→ ESCALATED TO COUNCIL</div>}
-              {canSettle && (
-                <button
-                  onClick={() =>
-                    settleExpiredDispute(parseInt(market.marketId))
-                  }
-                  disabled={executeLoading}
-                  className="mt-2 w-full bg-red-800 text-white py-1 disabled:opacity-50 text-xs"
-                >
-                  {executeLoading ? "SETTLING..." : "SETTLE EXPIRED DISPUTE"}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="mt-2 space-y-1">
-              <div className="font-bold">DISPUTE THIS PROPOSAL</div>
-              <input
-                type="text"
-                placeholder="MONA amount for dispute"
-                value={disputeMonaAmount}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  if (value === "" || (!isNaN(Number(value)) && Number(value) >= 0)) {
-                    setDisputeMonaAmount(value);
-                  } else {
-                    context?.showError("Please enter a valid number");
-                  }
-                }}
-                className="w-full p-1 border border-gray-400 text-xs"
-              />
-              <button
-                onClick={() => {
-                  if (!market.proposal) {
-                    context?.showError("No active proposal to dispute");
-                    return;
-                  }
-
-                  const livenessEnds = parseInt(market.proposal.livenessEnds) * 1000;
-                  const now = Date.now();
-                  if (now > livenessEnds) {
-                    context?.showError("Dispute window has ended");
-                    return;
-                  }
-
-                  disputeProposal(
-                    parseInt(market.marketId),
-                    BigInt(parseFloat(disputeMonaAmount) * 10 ** 18)
-                  );
-                }}
-                disabled={executeLoading || !disputeMonaAmount}
-                className="w-full bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-              >
-                {executeLoading ? "DISPUTING..." : "DISPUTE PROPOSAL"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {market.decision && (
-        <div className="border border-gray-400 bg-white p-2 mb-3 text-sm">
-          <div className="font-bold mb-1">COUNCIL DECISION</div>
-          <div>
-            Answer: {market.decision.proposedAnswer === "1" ? "YES" : "NO"}
-          </div>
-          <div>
-            Votes: YES={market.decision.yesVotes} NO={market.decision.noVotes}
-          </div>
-          <div>
-            Deadline:{" "}
-            {new Date(
-              parseInt(market.decision.deadline) * 1000
-            ).toLocaleString()}
-          </div>
-
-          {market.decision.executed ? (
-            <div className="mt-1 font-bold">EXECUTED</div>
-          ) : (
-            <div className="mt-2 space-y-1">
-              <div className="font-bold">COUNCIL VOTE</div>
-              <div className="flex gap-1">
-                <button
-                  onClick={() =>
-                    voteOnProposal(parseInt(market.decision!.requestId), true)
-                  }
-                  disabled={executeLoading}
-                  className="flex-1 bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-                >
-                  VOTE YES
-                </button>
-                <button
-                  onClick={() =>
-                    voteOnProposal(parseInt(market.decision!.requestId), false)
-                  }
-                  disabled={executeLoading}
-                  className="flex-1 bg-gray-400 text-white py-1 disabled:opacity-50 text-xs"
-                >
-                  VOTE NO
-                </button>
-              </div>
-              <button
-                onClick={() =>
-                  executeDecision(parseInt(market.decision!.requestId))
-                }
-                disabled={executeLoading}
-                className="w-full bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-              >
-                {executeLoading ? "EXECUTING..." : "EXECUTE DECISION"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {market.blacklistVote && (
-        <div className="border border-gray-400 bg-white p-2 mb-3 text-sm">
-          <div className="font-bold mb-1">BLACKLIST VOTE</div>
-          <div>Proposer: {market.blacklistVote.proposer.slice(0, 8)}...</div>
-          <div>Reason: {market.blacklistVote.reason}</div>
-          <div>
-            Votes: YES={market.blacklistVote.yesVotes} NO=
-            {market.blacklistVote.noVotes}
-          </div>
-          <div>
-            Deadline:{" "}
-            {new Date(
-              parseInt(market.blacklistVote.deadline) * 1000
-            ).toLocaleString()}
-          </div>
-
-          {market.blacklistVote.executed ? (
-            <div className="mt-1 font-bold">EXECUTED - MARKET BLACKLISTED</div>
-          ) : (
-            <div className="mt-2 space-y-1">
-              <div className="font-bold">COUNCIL VOTE</div>
-              <div className="flex gap-1">
-                <button
-                  onClick={() =>
-                    voteOnBlacklist(parseInt(market.marketId), true)
-                  }
-                  disabled={executeLoading}
-                  className="flex-1 bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-                >
-                  VOTE YES
-                </button>
-                <button
-                  onClick={() =>
-                    voteOnBlacklist(parseInt(market.marketId), false)
-                  }
-                  disabled={executeLoading}
-                  className="flex-1 bg-gray-400 text-white py-1 disabled:opacity-50 text-xs"
-                >
-                  VOTE NO
-                </button>
-              </div>
-              <button
-                onClick={() => executeBlacklist(parseInt(market.marketId))}
-                disabled={executeLoading}
-                className="w-full bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-              >
-                {executeLoading ? "EXECUTING..." : "EXECUTE BLACKLIST"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {!market.isBlacklisted && !market.blacklistVote && (
-        <div className="border border-gray-400 bg-white p-3 mb-3">
-          <div className="font-bold text-blue-800 mb-2">PROPOSE BLACKLIST</div>
-
-          <input
-            type="text"
-            placeholder="Reason for blacklist"
-            value={blacklistReason}
-            onChange={(e) => setBlacklistReason(e.target.value)}
-            className="w-full p-1 border border-gray-400 mb-2 text-xs"
-          />
-
-          <button
-            onClick={() => {
-              if (timeUntilEnd <= 0) {
-                context?.showError(
-                  "Cannot propose blacklist on expired markets"
-                );
-                return;
-              }
-
-              if (!context?.roles?.blacklister) {
-                context?.showError(
-                  "You must have Blacklister role to propose blacklist"
-                );
-                return;
-              }
-
-              proposeBlacklist(parseInt(market.marketId), blacklistReason);
-            }}
-            disabled={executeLoading || !blacklistReason}
-            className="w-full bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-          >
-            {executeLoading ? "PROPOSING..." : "SUBMIT BLACKLIST PROPOSAL"}
-          </button>
-        </div>
-      )}
-
+      <Orders
+        ordersTab={ordersTab}
+        setOrdersTab={setOrdersTab}
+        market={market}
+        network={network}
+        cancelOrder={cancelOrder}
+        orderLoading={orderLoading}
+      />
       {!market.isFinalized && !market.isBlacklisted && (
-        <div className="border border-gray-400 bg-white p-3 mb-3">
-          <h2 className="font-bold text-blue-800 mb-2">PLACE ORDER</h2>
+        <div className="border-2 border-black bg-white p-3 mb-4">
+          <h2 className="text-lg font-bold text-black mb-3">PLACE ORDER</h2>
 
-          <div className="flex gap-2 mb-2">
+          {!approved && (
+            <div className="border border-red-600 bg-red-100 p-2 mb-3">
+              <div className="font-bold text-red-800">APPROVAL REQUIRED</div>
+              <div className="text-xs text-red-700 mb-2">
+                You need to approve MONA spending before placing orders
+              </div>
+              <button
+                onClick={() => approveMonaSpending()}
+                disabled={orderLoading}
+                className="bg-red-200 text-black px-3 py-1 text-xs border-2 disabled:opacity-50"
+               
+              >
+                {orderLoading ? "Approving..." : "Approve MONA Spending"}
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-5 gap-2 mb-3">
             <button
-              onClick={() => setOrderType("market")}
-              className={`px-2 py-1 border ${
-                orderType === "market"
-                  ? "bg-blue-800 text-white"
-                  : "border-gray-400"
+              onClick={() =>
+                setOrderValues({ ...orderValues, orderType: "market" })
+              }
+              className={`px-2 py-1 border-2 text-xs ${
+                orderValues.orderType === "market"
+                  ? "bg-blue-200"
+                  : "bg-gray-200"
               }`}
+             
             >
               Market
             </button>
             <button
-              onClick={() => setOrderType("limit")}
-              className={`px-2 py-1 border ${
-                orderType === "limit"
-                  ? "bg-blue-800 text-white"
-                  : "border-gray-400"
+              onClick={() =>
+                setOrderValues({ ...orderValues, orderType: "limit" })
+              }
+              className={`px-2 py-1 border-2 text-xs ${
+                orderValues.orderType === "limit"
+                  ? "bg-blue-200"
+                  : "bg-gray-200"
               }`}
+             
             >
               Limit
             </button>
+            <button
+              onClick={() => setOrderValues({ ...orderValues, side: "buy" })}
+              className={`px-2 py-1 border-2 text-xs ${
+                orderValues.side === "buy" ? "bg-green-200" : "bg-gray-200"
+              }`}
+             
+            >
+              Buy
+            </button>
+            <button
+              onClick={() => setOrderValues({ ...orderValues, side: "sell" })}
+              className={`px-2 py-1 border-2 text-xs ${
+                orderValues.side === "sell" ? "bg-red-200" : "bg-gray-200"
+              }`}
+             
+            >
+              Sell
+            </button>
           </div>
 
-          <div className="flex gap-2 mb-2">
+          <div className="grid grid-cols-2 gap-2 mb-3">
             <button
-              onClick={() => setSide("buy")}
-              className={`px-2 py-1 border ${
-                side === "buy" ? "bg-gray-800 text-white" : "border-gray-400"
+              onClick={() => setOrderValues({ ...orderValues, outcome: "yes" })}
+              className={`px-2 py-1 border-2 text-xs ${
+                orderValues.outcome === "yes"
+                  ? "bg-green-200"
+                  : "bg-gray-200"
               }`}
+             
             >
-              BUY
+              Yes
             </button>
             <button
-              onClick={() => setSide("sell")}
-              className={`px-2 py-1 border ${
-                side === "sell" ? "bg-gray-800 text-white" : "border-gray-400"
+              onClick={() => setOrderValues({ ...orderValues, outcome: "no" })}
+              className={`px-2 py-1 border-2 text-xs ${
+                orderValues.outcome === "no"
+                  ? "bg-red-200"
+                  : "bg-gray-200"
               }`}
+             
             >
-              SELL
-            </button>
-            <button
-              onClick={() => setOutcome("yes")}
-              className={`px-2 py-1 border ${
-                outcome === "yes" ? "bg-gray-800 text-white" : "border-gray-400"
-              }`}
-            >
-              YES
-            </button>
-            <button
-              onClick={() => setOutcome("no")}
-              className={`px-2 py-1 border ${
-                outcome === "no" ? "bg-gray-800 text-white" : "border-gray-400"
-              }`}
-            >
-              NO
+              No
             </button>
           </div>
 
           <input
             type="text"
-            placeholder="Amount (MONA)"
-            value={amount}
-            onChange={(e) => {
-              const value = e.target.value;
-              if (value === "" || (!isNaN(Number(value)) && Number(value) >= 0)) {
-                setAmount(value);
-              } else {
-                context?.showError("Please enter a valid number");
-              }
-            }}
-            className="w-full p-1 border border-gray-400 mb-2"
+            placeholder="AMOUNT (MONA)"
+            value={orderValues.amount}
+            onChange={(e) =>
+              setOrderValues({ ...orderValues, amount: e.target.value })
+            }
+            className="w-full p-2 border-2 border-black mb-2 text-xs"
           />
 
-          {orderType === "limit" && (
+          {orderValues.orderType === "limit" && (
             <input
               type="text"
-              placeholder="Price (0-10000)"
-              value={price}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === "" || (!isNaN(Number(value)) && Number(value) >= 0)) {
-                  setPrice(value);
-                } else {
-                  context?.showError("Please enter a valid number");
-                }
-              }}
-              className="w-full p-1 border border-gray-400 mb-2"
+              placeholder="PRICE (MONA)"
+              value={orderValues.price}
+              onChange={(e) =>
+                setOrderValues({ ...orderValues, price: e.target.value })
+              }
+              className="w-full p-2 border-2 border-black mb-2 text-xs"
             />
           )}
 
           <button
-            onClick={() => {
-              if (timeUntilEnd <= 0) {
-                context?.showError("Cannot place orders on expired markets");
-                return;
-              }
-
-              handlePlaceOrder();
-            }}
+            onClick={handlePlaceOrder}
             disabled={
-              executeLoading || !amount || (orderType === "limit" && !price)
+              orderLoading ||
+              !approved ||
+              !orderValues.amount ||
+              (orderValues.orderType === "limit" && !orderValues.price)
             }
-            className="w-full bg-blue-800 text-white py-1 disabled:opacity-50"
+            className="w-full bg-blue-200 text-black py-2 disabled:opacity-50 text-xs font-bold border-2"
+           
           >
-            {executeLoading ? "PROCESSING..." : "SUBMIT ORDER"}
+            {orderLoading
+              ? "Processing..."
+              : `Place ${orderValues.orderType.charAt(0).toUpperCase() + orderValues.orderType.slice(1)} Order`}
           </button>
         </div>
       )}
-
-      <div className="grid grid-cols-2 gap-3 mb-3">
-        <div className="border border-gray-400 bg-white p-2">
-          <h3 className="font-bold text-blue-800 mb-1">BUY ORDERS</h3>
-          <div className="text-xs space-y-2 max-h-48 overflow-y-auto">
-            {market.buyOrderIds?.map((order) => (
-              <div
-                key={order.orderId}
-                className="border-b border-gray-200 pb-2"
-              >
-                <div className="flex justify-between">
-                  <span className="font-bold">
-                    {order.answer === 1 ? "YES" : "NO"}
-                  </span>
-                  <span className="font-bold">
-                    {(parseInt(order.price) / 100).toFixed(1)}%
-                  </span>
-                </div>
-                <div className="text-gray-600">
-                  Amount: {formatEther(BigInt(order.amount)).slice(0, 8)}
-                </div>
-                <div className="text-gray-600">
-                  Filled: {formatEther(BigInt(order.filled)).slice(0, 8)}
-                </div>
-                <div className="text-gray-600 mt-1">
-                  Maker:{" "}
-                  <a
-                    href={`${network.blockExplorer}/address/${order.maker}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline"
-                  >
-                    {order.maker.slice(0, 6)}...{order.maker.slice(-4)}
-                  </a>
-                </div>
-                <div className="text-gray-600">
-                  TX:{" "}
-                  <a
-                    href={`${network.blockExplorer}/tx/${order.transactionHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline"
-                  >
-                    {order.transactionHash.slice(0, 6)}...
-                    {order.transactionHash.slice(-4)}
-                  </a>
-                </div>
-                <div className="text-gray-600">
-                  Time:{" "}
-                  {new Date(
-                    parseInt(order.blockTimestamp) * 1000
-                  ).toLocaleString()}
-                </div>
-              </div>
-            ))}
-            {(!market.buyOrderIds || market.buyOrderIds.length === 0) && (
-              <div className="text-gray-500">No buy orders</div>
-            )}
-          </div>
-        </div>
-
-        <div className="border border-gray-400 bg-white p-2">
-          <h3 className="font-bold text-blue-800 mb-1">SELL ORDERS</h3>
-          <div className="text-xs space-y-2 max-h-48 overflow-y-auto">
-            {market.sellOrderIds?.map((order) => (
-              <div
-                key={order.orderId}
-                className="border-b border-gray-200 pb-2"
-              >
-                <div className="flex justify-between">
-                  <span className="font-bold">
-                    {order.answer === 1 ? "YES" : "NO"}
-                  </span>
-                  <span className="font-bold">
-                    {(parseInt(order.price) / 100).toFixed(1)}%
-                  </span>
-                </div>
-                <div className="text-gray-600">
-                  Amount: {formatEther(BigInt(order.amount)).slice(0, 8)}
-                </div>
-                <div className="text-gray-600">
-                  Filled: {formatEther(BigInt(order.filled)).slice(0, 8)}
-                </div>
-                <div className="text-gray-600 mt-1">
-                  Maker:{" "}
-                  <a
-                    href={`${network.blockExplorer}/address/${order.maker}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline"
-                  >
-                    {order.maker.slice(0, 6)}...{order.maker.slice(-4)}
-                  </a>
-                </div>
-                <div className="text-gray-600">
-                  TX:{" "}
-                  <a
-                    href={`${network.blockExplorer}/tx/${order.transactionHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline"
-                  >
-                    {order.transactionHash.slice(0, 6)}...
-                    {order.transactionHash.slice(-4)}
-                  </a>
-                </div>
-                <div className="text-gray-600">
-                  Time:{" "}
-                  {new Date(
-                    parseInt(order.blockTimestamp) * 1000
-                  ).toLocaleString()}
-                </div>
-              </div>
-            ))}
-            {(!market.sellOrderIds || market.sellOrderIds.length === 0) && (
-              <div className="text-gray-500">No sell orders</div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {market.userBalance && (
-        <div className="border border-gray-400 bg-white p-3 mb-3">
-          <h3 className="font-bold text-blue-800 mb-2">YOUR POSITION</h3>
-          <div className="grid grid-cols-2 gap-2 text-sm">
-            <div className="border border-gray-400 bg-white p-2">
-              <div className="text-xs text-gray-600">YES Shares</div>
-              <div className="font-bold">
-                {formatEther(BigInt(market.userBalance.yesShares))}
-              </div>
-            </div>
-            <div className="border border-gray-400 bg-white p-2">
-              <div className="text-xs text-gray-600">NO Shares</div>
-              <div className="font-bold">
-                {formatEther(BigInt(market.userBalance.noShares))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!market.proposal &&
-        !market.isFinalized &&
-        !market.isBlacklisted &&
-        timeUntilEnd <= 0 && (
-          <div className="border border-gray-400 bg-white p-3">
-            <div className="font-bold text-blue-800 mb-2">
-              PROPOSE RESOLUTION
-            </div>
-
-            <div className="flex gap-2 mb-2">
-              <button
-                onClick={() => setProposalAnswer("yes")}
-                className={`px-2 py-1 border text-xs ${
-                  proposalAnswer === "yes"
-                    ? "bg-gray-800 text-white"
-                    : "border-gray-400"
-                }`}
-              >
-                YES
-              </button>
-              <button
-                onClick={() => setProposalAnswer("no")}
-                className={`px-2 py-1 border text-xs ${
-                  proposalAnswer === "no"
-                    ? "bg-gray-800 text-white"
-                    : "border-gray-400"
-                }`}
-              >
-                NO
-              </button>
-            </div>
-
-            <input
-              type="text"
-              placeholder="MONA amount for bond"
-              value={proposalMonaAmount}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === "" || (!isNaN(Number(value)) && Number(value) >= 0)) {
-                  setProposalMonaAmount(value);
-                } else {
-                  context?.showError("Please enter a valid number");
-                }
-              }}
-              className="w-full p-1 border border-gray-400 mb-2 text-xs"
-            />
-
-            <button
-              onClick={() => {
-                if (timeUntilEnd > 0) {
-                  context?.showError(
-                    "Cannot propose resolution on active markets"
-                  );
-                  return;
-                }
-                if (market.proposal) {
-                  context?.showError(
-                    "A proposal already exists for this market"
-                  );
-                  return;
-                }
-
-                if (!context?.roles?.proposer) {
-                  context?.showError(
-                    "You must have Proposer role to submit proposals"
-                  );
-                  return;
-                }
-
-                createProposal(
-                  proposalAnswer === "yes" ? 1 : 0,
-                  BigInt(parseFloat(proposalMonaAmount) * 10 ** 18)
-                );
-              }}
-              disabled={proposalLoading || !proposalMonaAmount}
-              className="w-full bg-gray-800 text-white py-1 disabled:opacity-50 text-xs"
-            >
-              {proposalLoading ? "CREATING..." : "SUBMIT PROPOSAL"}
-            </button>
-          </div>
-        )}
     </main>
   );
 }

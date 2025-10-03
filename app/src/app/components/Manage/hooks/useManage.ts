@@ -1,44 +1,28 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Market } from "../../Common/types/common.types";
+import { useContext, useEffect, useState } from "react";
 import { useAccount, usePublicClient, useWalletClient } from "wagmi";
-import {
-  getUserMarkets,
-  getUserOrderHistory,
-  getUserOrdersActive,
-} from "@/app/lib/subgraph/queries/getUserInfo";
+import { getUser } from "@/app/lib/subgraph/queries/getUserInfo";
 import { AppContext } from "@/app/lib/Providers";
 import {
   getCoreContractAddresses,
   getCurrentNetwork,
 } from "@/app/lib/constants";
 import { ABIS } from "@/abis";
+import { User } from "../types/manage.types";
+import { useRouter } from "next/navigation";
+import { dummyUser } from "@/app/lib/dummy";
 
 const useManage = () => {
-  const [marketsCreated, setMarketsCreated] = useState<Market[]>([]);
-  const [activeOrders, setActiveOrders] = useState<Market[]>([]);
-  const [orderHistory, setOrderHistory] = useState<Market[]>([]);
-  const [marketsCreatedLoading, setMarketsCreatedLoading] =
-    useState<boolean>(false);
-  const [orderHistoryLoading, setOrderHistoryLoading] =
-    useState<boolean>(false);
-  const [activeOrdersLoading, setActiveOrdersLoading] =
-    useState<boolean>(false);
+  const [userInfo, setUserInfo] = useState<User | undefined>();
+  const [userInfoLoading, setUserInfoLoading] = useState<boolean>(false);
   const [roleStatusLoading, setRoleStatusLoading] = useState<boolean>(false);
-  const [marketsCreatedSkip, setMarketsCreatedSkip] = useState<number>(0);
-  const [activeOrdersSkip, setActiveOrdersSkip] = useState<number>(0);
-  const [orderHistorySkip, setOrderHistorySkip] = useState<number>(0);
-  const [hasMoreMarketsCreated, setHasMoreMarketsCreated] =
-    useState<boolean>(true);
-  const [hasMoreActiveOrders, setHasMoreActiveOrders] = useState<boolean>(true);
-  const [hasMoreOrderHistory, setHasMoreOrderHistory] = useState<boolean>(true);
-  const lastRequestTime = useRef<number>(0);
-  const requestCache = useRef<{ [key: string]: any }>({});
+  const [executePenaltyLoading, setExecutePenaltyLoading] = useState<boolean>(false);
   const { address } = useAccount();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
   const context = useContext(AppContext);
   const network = getCurrentNetwork();
   const contracts = getCoreContractAddresses(network.chainId);
+  const router = useRouter();
 
   const checkRoleStatus = async (
     roleType: "creator" | "proposer" | "blacklister" | "council"
@@ -119,222 +103,82 @@ const useManage = () => {
     setRoleStatusLoading(false);
   };
 
-  const getMarketsCreated = useCallback(
-    async (reset: boolean = false) => {
-      if (!address) return;
+  const claimCouncilRewards = async () => {
+    if (!address || !walletClient || !publicClient) return;
+    setRoleStatusLoading(true);
+    try {
+      const hash = await walletClient.writeContract({
+        address: contracts.council as `0x${string}`,
+        abi: ABIS.Council,
+        functionName: "claimRewards",
+        args: [],
+      });
 
-      const now = Date.now();
-      const timeSinceLastRequest = now - lastRequestTime.current;
+      await publicClient.waitForTransactionReceipt({ hash });
+      context?.showSuccess("Council rewards claimed successfully!", hash);
+    } catch (err: any) {
+      console.error(err.message);
+      context?.showError(`Failed to claim council rewards: ${err.message}`);
+    }
+    setRoleStatusLoading(false);
+  };
 
-      if (timeSinceLastRequest < 1000) return;
-      if (marketsCreatedLoading) return;
+  const getUserInfo = async () => {
+    if (!address) return;
+    setUserInfoLoading(true);
+    try {
+      // const data = await getUser(address);
+      // setUserInfo(data?.data?.users?.[0]);
+      setUserInfo(dummyUser)
+    } catch (err: any) {
+      console.error(err.message);
+    }
+    setUserInfoLoading(false);
+  };
 
-      setMarketsCreatedLoading(true);
-      lastRequestTime.current = now;
+  const executePenaltyForgiveness = async (penaltyForgiveId: number) => {
+    if (!address || !walletClient || !publicClient) return;
+    setExecutePenaltyLoading(true);
+    try {
+      const hash = await walletClient.writeContract({
+        address: contracts.council as `0x${string}`,
+        abi: ABIS.Council,
+        functionName: "executePenaltyForgiveness",
+        args: [penaltyForgiveId],
+      });
 
-      try {
-        const skipValue = reset ? 0 : marketsCreatedSkip;
-        const cacheKey = `markets-created-${address}-${skipValue}`;
+      await publicClient.waitForTransactionReceipt({ hash });
+      context?.showSuccess("Penalty forgiveness executed successfully!", hash);
+      getUserInfo();
+    } catch (err: any) {
+      console.error(err.message);
+      context?.showError(`Failed to execute penalty forgiveness: ${err.message}`);
+    }
+    setExecutePenaltyLoading(false);
+  };
 
-        if (requestCache.current[cacheKey] && !reset) {
-          const cachedData = requestCache.current[cacheKey];
-          const newMarketsCreated = [...marketsCreated, ...(cachedData || [])];
-          setMarketsCreatedSkip((prev) => prev + 20);
-          setMarketsCreatedLoading(false);
-          setMarketsCreated(newMarketsCreated);
-          return;
-        }
+  const navigateToMarket = (marketId: string) => {
+    router.push(`/market/${marketId}`);
+  };
 
-        const data = await getUserMarkets(address, 20, skipValue);
-        let allMarketsCreated = data?.data?.markets;
-
-        if (!allMarketsCreated || allMarketsCreated.length < 20) {
-          setHasMoreMarketsCreated(false);
-        }
-
-        requestCache.current[cacheKey] = allMarketsCreated;
-
-        if (reset) {
-          setMarketsCreated(allMarketsCreated || []);
-          setMarketsCreatedSkip(20);
-        } else {
-          const newMarketsCreated = [
-            ...marketsCreated,
-            ...(allMarketsCreated || []),
-          ];
-          setMarketsCreated(newMarketsCreated);
-          setMarketsCreatedSkip((prev) => prev + 20);
-        }
-      } catch (err: any) {
-        console.error(err.message);
-      }
-      setMarketsCreatedLoading(false);
-    },
-    [marketsCreatedSkip, marketsCreated, marketsCreatedLoading, address]
-  );
-
-  const getActiveOrders = useCallback(
-    async (reset: boolean = false) => {
-      if (!address) return;
-
-      const now = Date.now();
-      const timeSinceLastRequest = now - lastRequestTime.current;
-
-      if (timeSinceLastRequest < 1000) return;
-      if (activeOrdersLoading) return;
-
-      setActiveOrdersLoading(true);
-      lastRequestTime.current = now;
-
-      try {
-        const skipValue = reset ? 0 : activeOrdersSkip;
-        const cacheKey = `active-orders-${address}-${skipValue}`;
-
-        if (requestCache.current[cacheKey] && !reset) {
-          const cachedData = requestCache.current[cacheKey];
-          const newActiveOrders = [...activeOrders, ...(cachedData || [])];
-          setActiveOrdersSkip((prev) => prev + 20);
-          setActiveOrdersLoading(false);
-          setActiveOrders(newActiveOrders);
-          return;
-        }
-
-        const data = await getUserOrdersActive(address, 20, skipValue);
-        let allActiveOrders = data?.data?.markets;
-
-        if (!allActiveOrders || allActiveOrders.length < 20) {
-          setHasMoreActiveOrders(false);
-        }
-
-        requestCache.current[cacheKey] = allActiveOrders;
-
-        if (reset) {
-          setActiveOrders(allActiveOrders || []);
-          setActiveOrdersSkip(20);
-        } else {
-          const newActiveOrders = [...activeOrders, ...(allActiveOrders || [])];
-          setActiveOrders(newActiveOrders);
-          setActiveOrdersSkip((prev) => prev + 20);
-        }
-      } catch (err: any) {
-        console.error(err.message);
-      }
-      setActiveOrdersLoading(false);
-    },
-    [activeOrdersSkip, activeOrders, activeOrdersLoading, address]
-  );
-
-  const getOrderHistory = useCallback(
-    async (reset: boolean = false) => {
-      if (!address) return;
-
-      const now = Date.now();
-      const timeSinceLastRequest = now - lastRequestTime.current;
-
-      if (timeSinceLastRequest < 1000) return;
-      if (orderHistoryLoading) return;
-
-      setOrderHistoryLoading(true);
-      lastRequestTime.current = now;
-
-      try {
-        const skipValue = reset ? 0 : orderHistorySkip;
-        const cacheKey = `order-history-${address}-${skipValue}`;
-
-        if (requestCache.current[cacheKey] && !reset) {
-          const cachedData = requestCache.current[cacheKey];
-          const newOrderHistory = [...orderHistory, ...(cachedData || [])];
-          setOrderHistorySkip((prev) => prev + 20);
-          setOrderHistoryLoading(false);
-          setOrderHistory(newOrderHistory);
-          return;
-        }
-
-        const data = await getUserOrderHistory(address, 20, skipValue);
-        let allOrderHistory = data?.data?.markets;
-
-        if (!allOrderHistory || allOrderHistory.length < 20) {
-          setHasMoreOrderHistory(false);
-        }
-
-        requestCache.current[cacheKey] = allOrderHistory;
-
-        if (reset) {
-          setOrderHistory(allOrderHistory || []);
-          setOrderHistorySkip(20);
-        } else {
-          const newOrderHistory = [...orderHistory, ...(allOrderHistory || [])];
-          setOrderHistory(newOrderHistory);
-          setOrderHistorySkip((prev) => prev + 20);
-        }
-      } catch (err: any) {
-        console.error(err.message);
-      }
-      setOrderHistoryLoading(false);
-    },
-    [orderHistorySkip, orderHistory, orderHistoryLoading, address]
-  );
 
   useEffect(() => {
-    if (address) {
-      if (marketsCreated.length < 1 && !marketsCreatedLoading) {
-        getMarketsCreated(true);
-      }
-      if (activeOrders.length < 1 && !activeOrdersLoading) {
-        getActiveOrders(true);
-      }
-      if (orderHistory.length < 1 && !orderHistoryLoading) {
-        getOrderHistory(true);
-      }
+    if (address && !userInfoLoading) {
+      getUserInfo();
     }
-  }, [
-    address,
-    getMarketsCreated,
-    getActiveOrders,
-    getOrderHistory,
-    marketsCreated.length,
-    activeOrders.length,
-    orderHistory.length,
-    marketsCreatedLoading,
-    activeOrdersLoading,
-    orderHistoryLoading,
-  ]);
-
-  const loadMoreMarketsCreated = useCallback(() => {
-    if (!marketsCreatedLoading && hasMoreMarketsCreated) {
-      getMarketsCreated(false);
-    }
-  }, [getMarketsCreated, marketsCreatedLoading, hasMoreMarketsCreated]);
-
-  const loadMoreActiveOrders = useCallback(() => {
-    if (!activeOrdersLoading && hasMoreActiveOrders) {
-      getActiveOrders(false);
-    }
-  }, [getActiveOrders, activeOrdersLoading, hasMoreActiveOrders]);
-
-  const loadMoreOrderHistory = useCallback(() => {
-    if (!orderHistoryLoading && hasMoreOrderHistory) {
-      getOrderHistory(false);
-    }
-  }, [getOrderHistory, orderHistoryLoading, hasMoreOrderHistory]);
-
+  }, [address]);
 
   return {
-    marketsCreated,
-    marketsCreatedLoading,
+    userInfo,
     checkRoleStatus,
-    orderHistory,
-    activeOrders,
-    orderHistoryLoading,
-    activeOrdersLoading,
-    hasMoreMarketsCreated,
-    hasMoreActiveOrders,
-    hasMoreOrderHistory,
-    loadMoreMarketsCreated,
-    loadMoreActiveOrders,
-    loadMoreOrderHistory,
+    userInfoLoading,
     roleStatusLoading,
+    executePenaltyLoading,
     redeemWinnings,
+    claimCouncilRewards,
+    executePenaltyForgiveness,
+    navigateToMarket,
+    getUserInfo
   };
 };
 

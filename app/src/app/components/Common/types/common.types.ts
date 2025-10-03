@@ -11,126 +11,125 @@ export interface CoreContractAddresses {
   mona: `0x${string}`;
   market: `0x${string}`;
   proposal: `0x${string}`;
-  treasury: `0x${string}`;
 }
 
 export interface Market {
+  id: string;
+  blockNumber: string;
+  blockTimestamp: string;
+  transactionHash: string;
   marketId: string;
   creator: string;
-  question: string;
-  resolutionSpec: ResolutionSpec;
+  uri: string;
+  metadata: {
+    question: string;
+    source: string;
+    roundingMethod: string;
+    failoverSource: string;
+  };
   endTime: string;
-  fee: string;
+  minPrice: string;
+  maxPrice: string;
+  precision: string;
   isFinalized: boolean;
-  finalAnswer: string;
   isBlacklisted: boolean;
+  finalAnswer: string;
   totalVolume: string;
-  buyOrderIds: Order[];
-  sellOrderIds: Order[];
-  blockTimestamp: string;
-  transactionHash: string;
   marketFees: string;
-  proposal?: Proposal;
-  blacklistVote?: BlacklistVote;
-  decision?: Decision;
-  userBalance?: UserBalance;
-  isEscalated?: boolean;
-  escalationDeadline?: string;
+  buyOrders: Order[];
+  sellOrders: Order[];
+  proposal: Proposal;
+  blacklist: Blacklist;
 }
 
-export interface Decision {
-  requestId: string;
-  proposedAnswer: string;
-  voters: string[];
-  yesVotes: string;
-  noVotes: string;
+export interface Blacklist {
+  market?: Market;
   deadline: string;
-  executed: boolean;
-  passed: boolean;
-  hasVoted: boolean;
-  canExecute: boolean;
-}
-
-export interface BlacklistVote {
-  voteId: string;
-  marketId: string;
-  proposer: string;
-  reason: string;
   yesVotes: string;
+  blacklistId: string;
   noVotes: string;
-  deadline: string;
-  executed: boolean;
-  hasVoted: boolean;
-  canExecute: boolean;
-}
-
-export interface Proposal {
   proposer: string;
-  answer: string;
-  proposerBondId: string;
-  livenessEnds: string;
-  disputed: boolean;
-  disputer: string;
-  disputerBondId: string;
-}
-
-export interface Order {
-  maker: string;
-  marketId: string;
-  orderType: number;
-  answer: number;
-  price: string;
-  amount: string;
-  filled: string;
-  cancelled: boolean;
-  orderId: string;
+  executed: boolean;
+  uri: string;
+  metadata: {
+    reason: string;
+    comments: string;
+  };
+  votes: Vote[];
+  blockNumber: string;
   blockTimestamp: string;
   transactionHash: string;
-}
-
-export interface ResolutionSpec {
-  source: string;
-  roundingMethod: string;
-  failoverSource: string;
-}
-
-export interface UserBalance {
-  yesShares: string;
-  noShares: string;
-  winnings: string;
-  orderIds: string[];
-}
-
-export interface Council {
-  decisions: Decision[];
-  penalties: PenaltyVote[];
-  blacklists: BlacklistVote[];
-  info: VoterInfo;
-}
-
-export interface VoterInfo {
-  totalPendingRewards: string;
-  participationPoints: string;
-  disputeIds: string[];
-}
-
-export interface PenaltyVote {
-  voteId: string;
-  targetUser: string;
-  proposer: string;
-  yesVotes: string;
-  noVotes: string;
-  deadline: string;
-  executed: boolean;
-  hasVoted: boolean;
-  canExecute: boolean;
 }
 
 export interface Bond {
   monaAmount: string;
-  nftAddresses: string[];
-  nftTokenIds: string[];
   isSlashed: boolean;
+}
+
+export interface Proposal {
+  proposalId: string;
+  proposerBond: Bond;
+  disputeWindowEnds: string;
+  councilWindowEnds: string;
+  disputerBond: Bond;
+  yesDisputeVotes?: string;
+  noDisputeVotes?: string;
+  proposer: string;
+  disputer?: string;
+  answer?: string;
+  disputed: boolean;
+  disputePassed: Boolean;
+  finalAnswer: string;
+  expired: boolean;
+  votes: Vote[];
+  disputeBlockNumber: string;
+  disputeBlockTimestamp: string;
+  disputeTransactionHash: string;
+  proposalBlockNumber: string;
+  proposalBlockTimestamp: string;
+  proposalTransactionHash: string;
+  proposerReward?: string;
+  disputerReward?: string;
+}
+
+export interface Vote {
+  voted: boolean;
+  support: boolean;
+  voter: string;
+  proposal?: Proposal
+  blacklist?: Blacklist
+  blockNumber: string;
+  blockTimestamp: string;
+  transactionHash: string;
+}
+
+export interface Order {
+  market?: Market;
+  price: string;
+  amount: string;
+  orderId: string;
+  amountFilled: string;
+  filled: boolean;
+  filler: string;
+  maker: string;
+  orderType: string;
+  answer: string;
+  cancelled: boolean;
+  blockNumber: string;
+  blockTimestamp: string;
+  transactionHash: string;
+}
+
+export interface TokenRequirement {
+  minAmount: string;
+  tokenAddress: string;
+  isNFT: boolean;
+}
+
+export interface Role {
+  threshold: string;
+  role: number;
+  tokens: TokenRequirement[];
 }
 
 export interface AppContextType {
@@ -140,8 +139,10 @@ export interface AppContextType {
   hideError: () => void;
   successData: SuccessData | null;
   errorData: ErrorData | null;
-  roles: Role | undefined;
-  setRoles: (e: SetStateAction<Role | undefined>) => void;
+  roles: UserRoles | undefined;
+  setRoles: (e: SetStateAction<UserRoles | undefined>) => void;
+  roleInfo: Role[];
+  setRoleInfo: (e: SetStateAction<Role[]>) => void;
 }
 
 export interface SuccessData {
@@ -153,7 +154,7 @@ export interface ErrorData {
   message: string;
 }
 
-export interface Role {
+export interface UserRoles {
   creator: boolean;
   proposer: boolean;
   blacklister: boolean;

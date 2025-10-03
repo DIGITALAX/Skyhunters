@@ -9,8 +9,9 @@ import { createContext, useState } from "react";
 import {
   AppContextType,
   ErrorData,
-  Role,
+  UserRoles,
   SuccessData,
+  Role,
 } from "../components/Common/types/common.types";
 
 const currentNetwork = getCurrentNetwork();
@@ -38,7 +39,8 @@ const queryClient = new QueryClient();
 export function Providers({ children }: { children: React.ReactNode }) {
   const [successData, setSuccessData] = useState<SuccessData | null>(null);
   const [errorData, setErrorData] = useState<ErrorData | null>(null);
-  const [roles, setRoles] = useState<Role>();
+  const [roles, setRoles] = useState<UserRoles>();
+  const [roleInfo, setRoleInfo] = useState<Role[]>([]);
 
   const showSuccess = (message: string, txHash?: string) => {
     setSuccessData({ message, txHash });
@@ -65,6 +67,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
     errorData,
     roles,
     setRoles,
+    roleInfo,
+    setRoleInfo,
   };
 
   return (

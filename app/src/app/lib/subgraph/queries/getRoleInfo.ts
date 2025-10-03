@@ -1,20 +1,23 @@
 import { skyhuntersClient } from "../clients/graphql";
 import { gql } from "@apollo/client";
 
-const ROLES = `
-query($user: String!) {
-  roles(where: {user: $user}) {
-    
+const ROLE_INFO = `
+query {
+  roles {
+    role
+    threshold
+    tokens {
+        isNFT
+        tokenAddress
+        minAmount
+    }
   }
 }
 `;
 
-export const getRoles = async (user: string): Promise<any> => {
+export const getRoleInfo = async (): Promise<any> => {
   const queryPromise = skyhuntersClient.query({
-    query: gql(ROLES),
-    variables: {
-      user,
-    },
+    query: gql(ROLE_INFO),
     fetchPolicy: "no-cache",
     errorPolicy: "all",
   });

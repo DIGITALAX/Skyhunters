@@ -9,21 +9,21 @@ import "./SkyhuntersLibrary.sol";
 contract SkyhuntersMarkets {
     SkyhuntersAccessControl public accessControl;
     IERC20 public mona;
-    address public treasury;
     address public proposal;
     address public council;
     uint256 private _marketCounter;
     uint256 private _protocolFeePercent;
     uint256 private _orderCounter;
+    uint256 private _totalFeesCollected;
+    uint256 private _minInitialLiquidity;
+    uint256 public constant DEFAULT_PRECISION = 10000;
+    uint256 public constant DEFAULT_MAX_PRICE = 9900;
+    uint256 public constant DEFAULT_MIN_PRICE = 100;
 
     mapping(uint256 => SkyhuntersLibrary.Market) private _markets;
     mapping(uint256 => SkyhuntersLibrary.Order) private _orders;
     mapping(address => mapping(uint256 => SkyhuntersLibrary.UserBalance))
         private _userBalances;
-
-    uint256 private constant PRECISION = 10000;
-    uint256 private constant MAX_PRICE = 9900;
-    uint256 private constant MIN_PRICE = 100;
 
     modifier onlyAdmin() {
         if (!accessControl.isAdmin(msg.sender)) {
@@ -34,13 +34,33 @@ contract SkyhuntersMarkets {
 
     modifier onlyCreator() {
         if (
-            !accessControl.hasRole(msg.sender, SkyhuntersLibrary.Role.CREATOR)
+            !accessControl.hasRole(SkyhuntersLibrary.Role.CREATOR, msg.sender)
         ) {
             revert SkyhuntersErrors.Unauthorized();
         }
         _;
     }
 
+    modifier onlyProposalContract() {
+        if (msg.sender != proposal) {
+            revert SkyhuntersErrors.Unauthorized();
+        }
+        _;
+    }
+
+    modifier onlyCouncilContract() {
+        if (msg.sender != council) {
+            revert SkyhuntersErrors.Unauthorized();
+        }
+        _;
+    }
+
+    modifier onlyContracts() {
+        if (msg.sender != proposal && msg.sender != council) {
+            revert SkyhuntersErrors.Unauthorized();
+        }
+        _;
+    }
 
     modifier marketOpen(uint256 marketId) {
         if (block.timestamp >= _markets[marketId].endTime) {
@@ -55,18 +75,7 @@ contract SkyhuntersMarkets {
         _;
     }
 
-    modifier marketExpired(uint256 marketId) {
-        if (block.timestamp < _markets[marketId].endTime) {
-            revert SkyhuntersErrors.MarketNotExpired();
-        }
-        _;
-    }
-
-    event MarketCreated(
-        uint256 indexed marketId,
-        address indexed creator,
-        string question
-    );
+    event MarketCreated(uint256 indexed marketId, address indexed creator);
     event OrderPlaced(
         uint256 indexed marketId,
         uint256 indexed orderId,
@@ -80,11 +89,21 @@ contract SkyhuntersMarkets {
     event OrderMatched(
         uint256 indexed marketId,
         uint256 indexed orderId,
-        address indexed taker,
+        address indexed filler,
         uint256 amountFilled
     );
-    event MarketFinalized(uint256 indexed marketId, uint256 finalAnswer);
+    event MarketFinalized(uint256 indexed marketId, uint8 finalAnswer);
     event WinningsRedeemed(
+        uint256 indexed marketId,
+        address indexed user,
+        uint256 amount
+    );
+    event SharesMinted(
+        uint256 indexed marketId,
+        address indexed user,
+        uint256 amount
+    );
+    event SharesBurned(
         uint256 indexed marketId,
         address indexed user,
         uint256 amount
@@ -93,117 +112,208 @@ contract SkyhuntersMarkets {
     constructor(
         address _accessControl,
         address _mona,
-        address _treasury,
         address _proposal,
         address _council,
         uint256 protocolFee
     ) {
         accessControl = SkyhuntersAccessControl(_accessControl);
         mona = IERC20(_mona);
-        treasury = _treasury;
         proposal = _proposal;
         council = _council;
         _protocolFeePercent = protocolFee;
         _marketCounter = 0;
         _orderCounter = 0;
+        _minInitialLiquidity = 10 ** 6;
     }
 
     function createMarket(
-        string calldata question,
-        SkyhuntersLibrary.ResolutionSpec calldata resolutionSpec,
+        string calldata uri,
         uint256 endTime,
-        uint256 initialLiquidity
-    ) external onlyCreator returns (uint256 marketId) {
-        if (endTime <= block.timestamp) revert SkyhuntersErrors.InvalidAmount();
+        uint256 precision,
+        uint256 minPrice,
+        uint256 maxPrice,
+        SkyhuntersLibrary.InitialLiquidity memory liquidity
+    ) external onlyCreator {
+        if (endTime <= block.timestamp + 1 minutes)
+            revert SkyhuntersErrors.InvalidAmount();
+        if (
+            liquidity.initialLiquidity > 0 &&
+            liquidity.initialLiquidity < _minInitialLiquidity
+        ) revert SkyhuntersErrors.InvalidAmount();
 
         _marketCounter++;
-        marketId = _marketCounter;
 
-        SkyhuntersLibrary.Market storage market = _markets[marketId];
+        SkyhuntersLibrary.Market storage market = _markets[_marketCounter];
         market.creator = msg.sender;
-        market.question = question;
-        market.resolutionSpec = resolutionSpec;
+        market.uri = uri;
         market.endTime = endTime;
-        market.fee = 0;
-        market.isFinalized = false;
-        market.isBlacklisted = false;
-        market.finalAnswer = 0;
-        market.totalVolume = 0;
-        market.marketFees = 0;
+        market.precision = precision > 0 ? precision : DEFAULT_PRECISION;
+        market.minPrice = minPrice > 0 ? minPrice : DEFAULT_MIN_PRICE;
+        market.maxPrice = maxPrice > 0 ? maxPrice : DEFAULT_MAX_PRICE;
 
-        if (initialLiquidity > 0) {
-            uint256 halfAmount = initialLiquidity / 2;
-            mona.transferFrom(msg.sender, address(this), initialLiquidity);
+        if (market.minPrice >= market.maxPrice)
+            revert SkyhuntersErrors.InvalidAmount();
 
-            _orderCounter++;
-            uint256 buyOrderId = _orderCounter;
-            _orders[buyOrderId] = SkyhuntersLibrary.Order({
-                maker: msg.sender,
-                marketId: marketId,
-                orderType: 0,
-                answer: 1,
-                price: 4500,
-                amount: halfAmount,
-                filled: 0,
-                cancelled: false
-            });
-            market.buyOrderIds.push(buyOrderId);
+        if (liquidity.initialLiquidity > 0) {
+            if (liquidity.initialAnswer > 1)
+                revert SkyhuntersErrors.InvalidAmount();
+            if (liquidity.initialBuyPrice >= liquidity.initialSellPrice)
+                revert SkyhuntersErrors.InvalidAmount();
+            if (
+                liquidity.initialBuyPrice < market.minPrice ||
+                liquidity.initialSellPrice > market.maxPrice
+            ) revert SkyhuntersErrors.InvalidAmount();
 
-            _orderCounter++;
-            uint256 sellOrderId = _orderCounter;
-            _orders[sellOrderId] = SkyhuntersLibrary.Order({
-                maker: msg.sender,
-                marketId: marketId,
-                orderType: 1,
-                answer: 1,
-                price: 5500,
-                amount: halfAmount,
-                filled: 0,
-                cancelled: false
-            });
-            market.sellOrderIds.push(sellOrderId);
-
-            _userBalances[msg.sender][marketId].orderIds.push(buyOrderId);
-            _userBalances[msg.sender][marketId].orderIds.push(sellOrderId);
-
-            emit OrderPlaced(
-                marketId,
-                buyOrderId,
+            mona.transferFrom(
                 msg.sender,
-                0,
-                1,
-                4500,
-                halfAmount
+                address(this),
+                liquidity.initialLiquidity
             );
-            emit OrderPlaced(
-                marketId,
-                sellOrderId,
-                msg.sender,
-                1,
-                1,
-                5500,
-                halfAmount
-            );
+            _userBalances[msg.sender][_marketCounter].yesShares += liquidity
+                .initialLiquidity;
+            _userBalances[msg.sender][_marketCounter].noShares += liquidity
+                .initialLiquidity;
+
+            uint256 halfShares = liquidity.initialLiquidity / 2;
+
+            if (liquidity.initialAnswer == 1) {
+                _userBalances[msg.sender][_marketCounter]
+                    .yesShares -= halfShares;
+
+                _orderCounter++;
+                uint256 sellOrderId = _orderCounter;
+                _orders[sellOrderId] = SkyhuntersLibrary.Order({
+                    maker: msg.sender,
+                    marketId: _marketCounter,
+                    orderType: 1,
+                    answer: 1,
+                    price: liquidity.initialSellPrice,
+                    amount: halfShares,
+                    filled: 0,
+                    cancelled: false
+                });
+                market.sellOrderIds.push(sellOrderId);
+                _userBalances[msg.sender][_marketCounter].orderIds.push(
+                    sellOrderId
+                );
+
+                _userBalances[msg.sender][_marketCounter]
+                    .noShares -= halfShares;
+
+                _orderCounter++;
+                uint256 noSellOrderId = _orderCounter;
+                _orders[noSellOrderId] = SkyhuntersLibrary.Order({
+                    maker: msg.sender,
+                    marketId: _marketCounter,
+                    orderType: 1,
+                    answer: 0,
+                    price: liquidity.initialBuyPrice,
+                    amount: halfShares,
+                    filled: 0,
+                    cancelled: false
+                });
+                market.sellOrderIds.push(noSellOrderId);
+                _userBalances[msg.sender][_marketCounter].orderIds.push(
+                    noSellOrderId
+                );
+
+                emit OrderPlaced(
+                    _marketCounter,
+                    sellOrderId,
+                    msg.sender,
+                    1,
+                    1,
+                    liquidity.initialSellPrice,
+                    halfShares
+                );
+                emit OrderPlaced(
+                    _marketCounter,
+                    noSellOrderId,
+                    msg.sender,
+                    1,
+                    0,
+                    liquidity.initialBuyPrice,
+                    halfShares
+                );
+            } else {
+                _userBalances[msg.sender][_marketCounter]
+                    .noShares -= halfShares;
+
+                _orderCounter++;
+                uint256 sellOrderId = _orderCounter;
+                _orders[sellOrderId] = SkyhuntersLibrary.Order({
+                    maker: msg.sender,
+                    marketId: _marketCounter,
+                    orderType: 1,
+                    answer: 0,
+                    price: liquidity.initialSellPrice,
+                    amount: halfShares,
+                    filled: 0,
+                    cancelled: false
+                });
+                market.sellOrderIds.push(sellOrderId);
+                _userBalances[msg.sender][_marketCounter].orderIds.push(
+                    sellOrderId
+                );
+
+                _userBalances[msg.sender][_marketCounter]
+                    .yesShares -= halfShares;
+
+                _orderCounter++;
+                uint256 yesSellOrderId = _orderCounter;
+                _orders[yesSellOrderId] = SkyhuntersLibrary.Order({
+                    maker: msg.sender,
+                    marketId: _marketCounter,
+                    orderType: 1,
+                    answer: 1,
+                    price: liquidity.initialBuyPrice,
+                    amount: halfShares,
+                    filled: 0,
+                    cancelled: false
+                });
+                market.sellOrderIds.push(yesSellOrderId);
+                _userBalances[msg.sender][_marketCounter].orderIds.push(
+                    yesSellOrderId
+                );
+
+                emit OrderPlaced(
+                    _marketCounter,
+                    sellOrderId,
+                    msg.sender,
+                    1,
+                    0,
+                    liquidity.initialSellPrice,
+                    halfShares
+                );
+                emit OrderPlaced(
+                    _marketCounter,
+                    yesSellOrderId,
+                    msg.sender,
+                    1,
+                    1,
+                    liquidity.initialBuyPrice,
+                    halfShares
+                );
+            }
         }
 
-        emit MarketCreated(marketId, msg.sender, question);
-        return marketId;
+        emit MarketCreated(_marketCounter, msg.sender);
     }
 
     function placeLimitOrder(
         uint256 marketId,
-        uint8 orderType,
-        uint8 answer,
         uint256 price,
-        uint256 amount
-    ) external marketOpen(marketId) returns (uint256 orderId) {
+        uint256 amount,
+        uint8 orderType,
+        uint8 answer
+    ) external marketOpen(marketId) {
+        SkyhuntersLibrary.Market storage market = _markets[marketId];
         if (amount == 0) revert SkyhuntersErrors.InvalidAmount();
-        if (price < MIN_PRICE || price > MAX_PRICE)
+        if (price < market.minPrice || price > market.maxPrice)
             revert SkyhuntersErrors.InvalidAmount();
 
-        uint256 cost = (amount * price) / PRECISION;
-
         if (orderType == 0) {
+            uint256 cost = (amount * price) / market.precision;
             mona.transferFrom(msg.sender, address(this), cost);
         } else {
             if (answer == 1) {
@@ -218,9 +328,8 @@ contract SkyhuntersMarkets {
         }
 
         _orderCounter++;
-        orderId = _orderCounter;
 
-        _orders[orderId] = SkyhuntersLibrary.Order({
+        _orders[_orderCounter] = SkyhuntersLibrary.Order({
             maker: msg.sender,
             marketId: marketId,
             orderType: orderType,
@@ -232,38 +341,37 @@ contract SkyhuntersMarkets {
         });
 
         if (orderType == 0) {
-            _markets[marketId].buyOrderIds.push(orderId);
+            _markets[marketId].buyOrderIds.push(_orderCounter);
         } else {
-            _markets[marketId].sellOrderIds.push(orderId);
+            _markets[marketId].sellOrderIds.push(_orderCounter);
         }
 
-        _userBalances[msg.sender][marketId].orderIds.push(orderId);
+        _userBalances[msg.sender][marketId].orderIds.push(_orderCounter);
 
         emit OrderPlaced(
             marketId,
-            orderId,
+            _orderCounter,
             msg.sender,
             orderType,
             answer,
             price,
             amount
         );
-        return orderId;
     }
 
     function marketOrder(
         uint256 marketId,
+        uint256 amount,
         uint8 orderType,
-        uint8 answer,
-        uint256 amount
-    ) external marketOpen(marketId) returns (uint256 totalCost) {
+        uint8 answer
+    ) external marketOpen(marketId) {
         if (amount == 0) revert SkyhuntersErrors.InvalidAmount();
 
         uint256[] storage orderBook = orderType == 0
             ? _markets[marketId].sellOrderIds
             : _markets[marketId].buyOrderIds;
         uint256 remaining = amount;
-        totalCost = 0;
+        uint256 totalCost = 0;
 
         for (uint256 i = 0; i < orderBook.length && remaining > 0; i++) {
             SkyhuntersLibrary.Order storage order = _orders[orderBook[i]];
@@ -274,14 +382,15 @@ contract SkyhuntersMarkets {
             if (available == 0) continue;
 
             uint256 fillAmount = remaining > available ? available : remaining;
-            uint256 cost = (fillAmount * order.price) / PRECISION;
+            uint256 cost = (fillAmount * order.price) /
+                _markets[marketId].precision;
 
             order.filled += fillAmount;
             remaining -= fillAmount;
             totalCost += cost;
 
             if (orderType == 0) {
-                uint256 fee = (cost * _protocolFeePercent) / PRECISION;
+                uint256 fee = (cost * _protocolFeePercent) / 10000;
                 mona.transferFrom(msg.sender, address(this), cost);
 
                 if (answer == 1) {
@@ -292,7 +401,7 @@ contract SkyhuntersMarkets {
 
                 if (fee > 0) {
                     _markets[marketId].marketFees += fee;
-                    mona.transfer(treasury, fee);
+                    _totalFeesCollected += fee;
                     cost -= fee;
                 }
                 mona.transfer(order.maker, cost);
@@ -314,13 +423,14 @@ contract SkyhuntersMarkets {
                     _userBalances[order.maker][marketId].noShares += fillAmount;
                 }
 
-                uint256 fee = (cost * _protocolFeePercent) / PRECISION;
+                uint256 fee = (cost * _protocolFeePercent) / 10000;
+                uint256 paymentToSeller = cost;
                 if (fee > 0) {
                     _markets[marketId].marketFees += fee;
-                    mona.transfer(treasury, fee);
-                    cost -= fee;
+                    _totalFeesCollected += fee;
+                    paymentToSeller = cost - fee;
                 }
-                mona.transfer(msg.sender, cost);
+                mona.transfer(msg.sender, paymentToSeller);
             }
 
             _markets[marketId].totalVolume += cost;
@@ -328,7 +438,6 @@ contract SkyhuntersMarkets {
         }
 
         if (remaining > 0) revert SkyhuntersErrors.InsufficientBalance();
-        return totalCost;
     }
 
     function cancelOrder(uint256 orderId) external {
@@ -341,7 +450,8 @@ contract SkyhuntersMarkets {
         uint256 unfilled = order.amount - order.filled;
         if (unfilled > 0) {
             if (order.orderType == 0) {
-                uint256 refund = (unfilled * order.price) / PRECISION;
+                uint256 refund = (unfilled * order.price) /
+                    _markets[order.marketId].precision;
                 mona.transfer(msg.sender, refund);
             } else {
                 if (order.answer == 1) {
@@ -359,19 +469,20 @@ contract SkyhuntersMarkets {
 
     function finalize(
         uint256 marketId,
-        uint256 finalAnswer
-    ) external marketExpired(marketId) {
+        uint8 finalAnswer
+    ) external onlyProposalContract {
         if (_markets[marketId].isFinalized)
             revert SkyhuntersErrors.MarketFinalized();
-
-        if (msg.sender != proposal)
-            revert SkyhuntersErrors.Unauthorized();
-
-        if (finalAnswer > 1) revert SkyhuntersErrors.InvalidResolution();
 
         _markets[marketId].isFinalized = true;
         _markets[marketId].finalAnswer = finalAnswer;
 
+        _refundUnfilledOrders(marketId);
+
+        emit MarketFinalized(marketId, finalAnswer);
+    }
+
+    function _refundUnfilledOrders(uint256 marketId) internal {
         uint256[] storage buyOrderIds = _markets[marketId].buyOrderIds;
         uint256[] storage sellOrderIds = _markets[marketId].sellOrderIds;
 
@@ -379,8 +490,14 @@ contract SkyhuntersMarkets {
             SkyhuntersLibrary.Order storage order = _orders[buyOrderIds[i]];
             if (!order.cancelled && order.filled < order.amount) {
                 uint256 unfilled = order.amount - order.filled;
-                uint256 refund = (unfilled * order.price) / PRECISION;
-                mona.transfer(order.maker, refund);
+                uint256 refund = (unfilled * order.price) /
+                    _markets[marketId].precision;
+                if (refund > 0) {
+                    mona.transfer(order.maker, refund);
+                }
+                if (_markets[marketId].isBlacklisted) {
+                    order.cancelled = true;
+                }
             }
         }
 
@@ -393,19 +510,50 @@ contract SkyhuntersMarkets {
                 } else {
                     _userBalances[order.maker][marketId].noShares += unfilled;
                 }
+                if (_markets[marketId].isBlacklisted) {
+                    order.cancelled = true;
+                }
             }
         }
-
-        emit MarketFinalized(marketId, finalAnswer);
     }
 
-    function redeemWinnings(
-        uint256 marketId
-    ) external returns (uint256 payout) {
+    function splitPosition(uint256 marketId, uint256 amount) external {
+        if (amount == 0) revert SkyhuntersErrors.InvalidAmount();
+        if (_markets[marketId].isFinalized)
+            revert SkyhuntersErrors.MarketFinalized();
+        if (block.timestamp >= _markets[marketId].endTime)
+            revert SkyhuntersErrors.MarketExpired();
+
+        mona.transferFrom(msg.sender, address(this), amount);
+        _userBalances[msg.sender][marketId].yesShares += amount;
+        _userBalances[msg.sender][marketId].noShares += amount;
+
+        emit SharesMinted(marketId, msg.sender, amount);
+    }
+
+    function mergePositions(uint256 marketId, uint256 amount) external {
+        if (amount == 0) revert SkyhuntersErrors.InvalidAmount();
+        if (_markets[marketId].isFinalized)
+            revert SkyhuntersErrors.MarketFinalized();
+        if (block.timestamp >= _markets[marketId].endTime)
+            revert SkyhuntersErrors.MarketExpired();
+        if (_userBalances[msg.sender][marketId].yesShares < amount)
+            revert SkyhuntersErrors.InsufficientBalance();
+        if (_userBalances[msg.sender][marketId].noShares < amount)
+            revert SkyhuntersErrors.InsufficientBalance();
+
+        _userBalances[msg.sender][marketId].yesShares -= amount;
+        _userBalances[msg.sender][marketId].noShares -= amount;
+        mona.transfer(msg.sender, amount);
+
+        emit SharesBurned(marketId, msg.sender, amount);
+    }
+
+    function redeemWinnings(uint256 marketId) external {
         if (!_markets[marketId].isFinalized)
             revert SkyhuntersErrors.MarketNotExpired();
 
-        uint256 winningShares;
+        uint256 winningShares = 0;
 
         if (_markets[marketId].finalAnswer == 1) {
             winningShares = _userBalances[msg.sender][marketId].yesShares;
@@ -417,64 +565,85 @@ contract SkyhuntersMarkets {
 
         if (winningShares == 0) revert SkyhuntersErrors.InsufficientBalance();
 
-        payout = winningShares;
-        mona.transfer(msg.sender, payout);
+        mona.transfer(msg.sender, winningShares);
 
-        emit WinningsRedeemed(marketId, msg.sender, payout);
-        return payout;
+        emit WinningsRedeemed(marketId, msg.sender, winningShares);
     }
 
-    function getBestPrices(
+    function blacklistMarket(uint256 marketId) external onlyCouncilContract {
+        if (_markets[marketId].creator == address(0))
+            revert SkyhuntersErrors.InvalidAddress();
+        if (_markets[marketId].isBlacklisted)
+            revert SkyhuntersErrors.AlreadyExists();
+
+        _markets[marketId].isBlacklisted = true;
+
+        _refundUnfilledOrders(marketId);
+
+        emit MarketFinalized(marketId, 0);
+    }
+
+    function emergencyWithdraw(
+        address token,
+        address to,
+        uint256 amount
+    ) external onlyAdmin {
+        if (to == address(0)) revert SkyhuntersErrors.InvalidAddress();
+        if (amount == 0) revert SkyhuntersErrors.InvalidAmount();
+
+        if (token == address(0)) {
+            if (amount > address(this).balance)
+                revert SkyhuntersErrors.InsufficientBalance();
+            (bool success, ) = payable(to).call{value: amount}("");
+            if (!success) revert SkyhuntersErrors.InvalidAmount();
+        } else {
+            IERC20(token).transfer(to, amount);
+        }
+    }
+
+    function withdrawReward(
         uint256 marketId,
-        uint8 answer
-    ) external view returns (uint256 bestBuy, uint256 bestSell) {
-        bestBuy = 0;
-        bestSell = PRECISION;
-
-        uint256[] storage buyOrderIds = _markets[marketId].buyOrderIds;
-        uint256[] storage sellOrderIds = _markets[marketId].sellOrderIds;
-
-        for (uint256 i = 0; i < buyOrderIds.length; i++) {
-            SkyhuntersLibrary.Order storage order = _orders[buyOrderIds[i]];
-            if (
-                !order.cancelled &&
-                order.answer == answer &&
-                order.filled < order.amount
-            ) {
-                if (order.price > bestBuy) bestBuy = order.price;
-            }
+        address recipient,
+        uint256 amountOrPercentage
+    ) external onlyContracts returns (uint256) {
+        if (recipient == address(0)) revert SkyhuntersErrors.InvalidAddress();
+        uint256 reward = 0;
+        if (marketId > 0) {
+            if (amountOrPercentage > 10000)
+                revert SkyhuntersErrors.InvalidAmount();
+            uint256 marketFees = _markets[marketId].marketFees;
+            if (marketFees == 0) revert SkyhuntersErrors.InvalidAmount();
+            reward = (marketFees * amountOrPercentage) / 10000;
+        } else {
+            reward = amountOrPercentage;
         }
 
-        for (uint256 i = 0; i < sellOrderIds.length; i++) {
-            SkyhuntersLibrary.Order storage order = _orders[sellOrderIds[i]];
-            if (
-                !order.cancelled &&
-                order.answer == answer &&
-                order.filled < order.amount
-            ) {
-                if (order.price < bestSell) bestSell = order.price;
+        if (reward > 0) {
+            uint256 balance = mona.balanceOf(address(this));
+            if (reward > balance) {
+                reward = balance;
             }
+            mona.transfer(recipient, reward);
         }
 
-        return (bestBuy, bestSell);
-    }
-
-    function getMarketOrders(
-        uint256 marketId
-    )
-        external
-        view
-        returns (uint256[] memory buyIds, uint256[] memory sellIds)
-    {
-        return (
-            _markets[marketId].buyOrderIds,
-            _markets[marketId].sellOrderIds
-        );
+        return (reward);
     }
 
     function setProtocolFee(uint256 newFee) external onlyAdmin {
         if (newFee > 1000) revert SkyhuntersErrors.InvalidAmount();
         _protocolFeePercent = newFee;
+    }
+
+    function setMinInitialLiquidity(uint256 newMin) external onlyAdmin {
+        _minInitialLiquidity = newMin;
+    }
+
+    function setProposal(address _proposal) public onlyAdmin {
+        proposal = _proposal;
+    }
+
+    function setCouncil(address _council) public onlyAdmin {
+        council = _council;
     }
 
     function setAccessControls(address _accessControl) public onlyAdmin {
@@ -504,49 +673,19 @@ contract SkyhuntersMarkets {
         return _marketCounter;
     }
 
+    function getOrderCount() public view returns (uint256) {
+        return _orderCounter;
+    }
+
     function getProtocolFee() public view returns (uint256) {
         return _protocolFeePercent;
     }
 
-    function blacklistMarket(uint256 marketId) external {
-        if (msg.sender != council) revert SkyhuntersErrors.Unauthorized();
-        if (_markets[marketId].creator == address(0)) revert SkyhuntersErrors.InvalidAddress();
-        if (_markets[marketId].isBlacklisted) revert SkyhuntersErrors.AlreadyExists();
-
-        _markets[marketId].isBlacklisted = true;
-
-        uint256[] storage buyOrderIds = _markets[marketId].buyOrderIds;
-        uint256[] storage sellOrderIds = _markets[marketId].sellOrderIds;
-
-        for (uint256 i = 0; i < buyOrderIds.length; i++) {
-            SkyhuntersLibrary.Order storage order = _orders[buyOrderIds[i]];
-            if (!order.cancelled && order.filled < order.amount) {
-                uint256 unfilled = order.amount - order.filled;
-                uint256 refund = (unfilled * order.price) / PRECISION;
-                if (refund > 0) {
-                    mona.transfer(order.maker, refund);
-                }
-                order.cancelled = true;
-            }
-        }
-
-        for (uint256 i = 0; i < sellOrderIds.length; i++) {
-            SkyhuntersLibrary.Order storage order = _orders[sellOrderIds[i]];
-            if (!order.cancelled && order.filled < order.amount) {
-                uint256 unfilled = order.amount - order.filled;
-                if (order.answer == 1) {
-                    _userBalances[order.maker][marketId].yesShares += unfilled;
-                } else {
-                    _userBalances[order.maker][marketId].noShares += unfilled;
-                }
-                order.cancelled = true;
-            }
-        }
-
-        emit MarketFinalized(marketId, 0);
+    function getTotalFeesCollected() external view returns (uint256) {
+        return _totalFeesCollected;
     }
 
-    function isMarketBlacklisted(uint256 marketId) external view returns (bool) {
-        return _markets[marketId].isBlacklisted;
+    function getMinInitialLiquidity() external view returns (uint256) {
+        return _minInitialLiquidity;
     }
 }

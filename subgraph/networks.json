@@ -3,6 +3,15 @@
     "AccessControl": {
       "address": "0x2cF8A4696010066AB7035328BeC209eCB4d93Fb8",
       "startBlock": 4129101
+    },
+    "Markets": {
+      "address": "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+    },
+    "Proposal": {
+      "address": "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+    },
+    "Council": {
+      "address": "0x37f11Ca71E0d705582fE5642dFb042f889470731"
     }
   }
 }

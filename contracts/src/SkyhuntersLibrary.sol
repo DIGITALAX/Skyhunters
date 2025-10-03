@@ -12,39 +12,33 @@ library SkyhuntersLibrary {
 
     struct TokenRequirement {
         uint256 minAmount;
+        address tokenAddress;
         bool isNFT;
-        bool isActive;
-    }
-
-    struct ResolutionSpec {
-        string source;
-        string roundingMethod;
-        string failoverSource;
-
     }
 
     struct Order {
-        address maker;
         uint256 marketId;
-        uint8 orderType;
-        uint8 answer;
         uint256 price;
         uint256 amount;
         uint256 filled;
+        address maker;
+        uint8 orderType;
+        uint8 answer;
         bool cancelled;
     }
 
     struct Market {
-        address creator;
-        string question;
-        ResolutionSpec resolutionSpec;
         uint256 endTime;
-        uint256 fee;
-        bool isFinalized;
-        bool isBlacklisted;
-        uint256 finalAnswer;
         uint256 totalVolume;
         uint256 marketFees;
+        uint256 precision;
+        uint256 minPrice;
+        uint256 maxPrice;
+        address creator;
+        uint8 finalAnswer;
+        bool isFinalized;
+        bool isBlacklisted;
+        string uri;
         uint256[] buyOrderIds;
         uint256[] sellOrderIds;
     }
@@ -55,57 +49,75 @@ library SkyhuntersLibrary {
         uint256[] orderIds;
     }
 
+    struct InitialLiquidity {
+        uint256 initialLiquidity;
+        uint256 initialBuyPrice;
+        uint256 initialSellPrice;
+        uint8 initialAnswer;
+    }
+
     struct Bond {
         uint256 monaAmount;
-        address[] nftAddresses;
-        uint256[] nftTokenIds;
         bool isSlashed;
     }
 
     struct Proposal {
-        address proposer;
-        uint8 answer;
         uint256 proposerBondId;
-        uint256 livenessEnds;
-        bool disputed;
-        address disputer;
+        uint256 disputeWindowEnds;
+        uint256 councilWindowEnds;
         uint256 disputerBondId;
+        uint256 yesDisputeVotes;
+        uint256 noDisputeVotes;
+        address proposer;
+        address disputer;
+        uint8 answer;
+        bool disputed;
+        bool disputePassed;
+        address[] voters;
     }
 
-    struct Decision {
-        uint256 requestId;
-        uint256 proposedAnswer;
-        address[] voters;
+    struct Vote {
+        bool voted;
+        bool support;
+    }
+
+    struct PenaltyForgive {
+        uint256 deadline;
         uint256 yesVotes;
         uint256 noVotes;
-        uint256 deadline;
-        bool executed;
-        bool passed;
-    }
-
-    struct PenaltyForgiveness {
         address targetUser;
         address proposer;
-        uint256 yesVotes;
-        uint256 noVotes;
-        uint256 deadline;
         bool executed;
     }
 
-    struct BlacklistVote {
+    struct Blacklist {
         uint256 marketId;
-        address proposer;
-        string reason;
+        uint256 deadline;
         uint256 yesVotes;
         uint256 noVotes;
-        uint256 deadline;
+        address proposer;
         bool executed;
+        string uri;
     }
 
     struct Voter {
-        uint256[] disputeIds;
-        uint256[] missedDisputeIds;
         uint256 totalPendingRewards;
         uint256 participationPoints;
+        uint256 firstActivityBlock;
+        uint256 eligibleDisputeCount;
+    }
+
+    struct Reputation {
+        uint256 successfulProposals;
+        uint256 successfulDisputes;
+        uint256 failedActions;
+        uint256 firstActivityBlock;
+        uint256 slashMultiplier;
+    }
+
+    struct Dispute {
+        uint256 timestamp;
+        uint256 proposalId;
+        bool participated;
     }
 }

@@ -9,6 +9,7 @@ const useExplore = () => {
   const [exploreLoading, setExploreLoading] = useState<boolean>(false);
   const [exploreSkip, setExploreSkip] = useState<number>(0);
   const [hasMoreExplore, setHasMoreExplore] = useState<boolean>(true);
+  const [filter, setFilter] = useState<string>("all");
   const lastRequestTime = useRef<number>(0);
   const requestCache = useRef<{ [key: string]: any }>({});
   const router = useRouter();
@@ -87,13 +88,25 @@ const useExplore = () => {
     return new Date(parseInt(timestamp) * 1000).toLocaleDateString();
   };
 
+  const filteredExplore = explore.filter((market) => {
+    if (filter === "all") return true;
+    if (filter === "active") return !market.isFinalized && !market.isBlacklisted;
+    if (filter === "finalized") return market.isFinalized;
+    if (filter === "blacklisted") return market.isBlacklisted;
+    if (filter === "proposed") return market.proposal && !market.proposal.disputed;
+    if (filter === "disputed") return market.proposal?.disputed;
+    return true;
+  });
+
   return {
     exploreLoading,
     loadMoreExplore,
     hasMoreExplore,
-    explore,
+    explore: filteredExplore,
     handleMarketClick,
     formatDate,
+    filter,
+    setFilter,
   };
 };
 
