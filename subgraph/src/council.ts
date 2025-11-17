@@ -130,7 +130,7 @@ export function handleBlacklistProposed(event: BlacklistProposedEvent): void {
   entity.blacklistId = event.params.blacklistId;
   entity.blockTimestamp = event.block.timestamp;
   entity.transactionHash = event.transaction.hash;
-  entity.uri = data.reason;
+  entity.uri = data.uri;
   entity.market = marketId;
   entity.proposer = data.proposer;
   entity.executed = false;

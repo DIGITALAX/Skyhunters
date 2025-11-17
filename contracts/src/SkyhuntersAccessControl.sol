@@ -10,6 +10,7 @@ import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 contract SkyhuntersAccessControl {
     string public symbol;
     string public name;
+    address public mona;
     bool public adminControlRevoked;
 
     mapping(address => bool) private _admins;
@@ -36,10 +37,11 @@ contract SkyhuntersAccessControl {
         _;
     }
 
-    constructor() {
+    constructor(address _mona) {
         _admins[msg.sender] = true;
         symbol = "AC";
         name = "AccessControl";
+        mona = _mona;
     }
 
     function addAdmin(address admin) external onlyAdmin {
@@ -70,9 +72,10 @@ contract SkyhuntersAccessControl {
         SkyhuntersLibrary.Role role,
         address user
     ) external view returns (bool) {
-        SkyhuntersLibrary.TokenRequirement[] memory requirements = _roleTokenRequirements[role];
+        SkyhuntersLibrary.TokenRequirement[]
+            memory requirements = _roleTokenRequirements[role];
         uint256 threshold = _roleThresholds[role];
-        
+
         if (requirements.length == 0 || threshold == 0) {
             return false;
         }
@@ -110,7 +113,7 @@ contract SkyhuntersAccessControl {
         if (threshold == 0) {
             revert SkyhuntersErrors.InvalidAmount();
         }
-        
+
         if (threshold > tokenRequirements.length) {
             revert SkyhuntersErrors.InvalidAmount();
         }
@@ -125,7 +128,7 @@ contract SkyhuntersAccessControl {
         }
 
         delete _roleTokenRequirements[role];
-        
+
         for (uint256 i = 0; i < tokenRequirements.length; i++) {
             _roleTokenRequirements[role].push(tokenRequirements[i]);
         }
@@ -141,10 +144,14 @@ contract SkyhuntersAccessControl {
 
     function getRoleRequirements(
         SkyhuntersLibrary.Role role
-    ) external view returns (
-        SkyhuntersLibrary.TokenRequirement[] memory tokenRequirements,
-        uint256 threshold
-    ) {
+    )
+        external
+        view
+        returns (
+            SkyhuntersLibrary.TokenRequirement[] memory tokenRequirements,
+            uint256 threshold
+        )
+    {
         return (_roleTokenRequirements[role], _roleThresholds[role]);
     }
 
@@ -158,5 +165,9 @@ contract SkyhuntersAccessControl {
         SkyhuntersLibrary.Role role
     ) external view returns (SkyhuntersLibrary.TokenRequirement[] memory) {
         return _roleTokenRequirements[role];
+    }
+
+    function setMona(address _mona) public onlyAdmin {
+        mona = _mona;
     }
 }

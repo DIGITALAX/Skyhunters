@@ -10,7 +10,9 @@ contract SkyhuntersErrors {
     error InvalidAmount();
     error InvalidAddress();
     error InsufficientBalance();
+    error MarketNotEnded();
     error MarketExpired();
+    error InvalidMarket();
     error MarketNotExpired();
     error MarketFinalized();
     error InvalidResolution();

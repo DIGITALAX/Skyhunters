@@ -88,6 +88,7 @@ type Proposal @entity {
   yesDisputeVotes: BigInt!
   noDisputeVotes: BigInt!
   proposer: Bytes!
+  market: Market
   disputer: Bytes
   answer: BigInt
   disputed: Boolean
@@ -95,9 +96,9 @@ type Proposal @entity {
   finalAnswer: BigInt
   expired: Boolean
   votes: [ProposalDisputeVote!]
-  disputeBlockNumber: BigInt!
-  disputeBlockTimestamp: BigInt!
-  disputeTransactionHash: Bytes!
+  disputeBlockNumber: BigInt
+  disputeBlockTimestamp: BigInt
+  disputeTransactionHash: Bytes
   proposalBlockNumber: BigInt!
   proposalBlockTimestamp: BigInt!
   proposalTransactionHash: Bytes!
@@ -173,22 +174,25 @@ type PenaltyForgiveVote @entity {
 
 type Market @entity {
   id: Bytes!
-  blockNumber: BigInt!
-  blockTimestamp: BigInt!
-  transactionHash: Bytes!
-  marketId: BigInt!
-  creator: Bytes!
-  uri: String!
+  blockNumber: BigInt
+  blockTimestamp: BigInt
+  transactionHash: Bytes
+  marketId: BigInt
+  proposalWindowEnds: BigInt
+  creator: Bytes
+  uri: String
   metadata: MarketMetadata
-  endTime: BigInt!
-  minPrice: BigInt!
-  maxPrice: BigInt!
-  precision: BigInt!
-  isFinalized: Boolean!
-  isBlacklisted: Boolean!
-  finalAnswer: BigInt!
-  totalVolume: BigInt!
-  marketFees: BigInt!
+  endTime: BigInt
+  minPrice: BigInt
+  maxPrice: BigInt
+  precision: BigInt
+  isFinalized: Boolean
+  isBlacklisted: Boolean
+  isExpired: Boolean
+  isCancelled: Boolean
+  finalAnswer: BigInt
+  totalVolume: BigInt
+  marketFees: BigInt
   buyOrders: [Order!]
   sellOrders: [Order!]
   proposal: Proposal

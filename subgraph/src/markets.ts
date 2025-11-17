@@ -2,6 +2,7 @@ import { Address, BigInt, ByteArray, Bytes } from "@graphprotocol/graph-ts";
 import {
   MarketCreated as MarketCreatedEvent,
   MarketFinalized as MarketFinalizedEvent,
+  MarketExpired as MarketExpiredEvent,
   Markets,
   OrderCancelled as OrderCancelledEvent,
   OrderMatched as OrderMatchedEvent,
@@ -9,6 +10,7 @@ import {
   WinningsRedeemed as WinningsRedeemedEvent,
   SharesMinted as SharesMintedEvent,
   SharesBurned as SharesBurnedEvent,
+  MarketCancelled as MarketCancelledEvent,
 } from "../generated/Markets/Markets";
 import {
   Market,
@@ -20,9 +22,15 @@ import {
 import { MarketMetadata as MarketMetadataTemplate } from "../generated/templates";
 
 export function handleMarketCreated(event: MarketCreatedEvent): void {
-  let entity = new Market(
+  let entity = Market.load(
     Bytes.fromByteArray(ByteArray.fromBigInt(event.params.marketId))
   );
+
+  if (!entity) {
+    entity = new Market(
+      Bytes.fromByteArray(ByteArray.fromBigInt(event.params.marketId))
+    );
+  }
   entity.marketId = event.params.marketId;
   entity.creator = event.params.creator;
   let contract = Markets.bind(event.address);
@@ -38,6 +46,9 @@ export function handleMarketCreated(event: MarketCreatedEvent): void {
   entity.endTime = data.endTime;
   entity.isFinalized = data.isFinalized;
   entity.isBlacklisted = data.isBlacklisted;
+  entity.isExpired = data.isExpired;
+  entity.proposalWindowEnds = data.proposalWindowEnds;
+  entity.isCancelled = data.isCancelled;
   entity.minPrice = data.minPrice;
   entity.maxPrice = data.maxPrice;
   entity.precision = data.precision;
@@ -60,6 +71,32 @@ export function handleMarketFinalized(event: MarketFinalizedEvent): void {
     let data = contract.getMarket(event.params.marketId);
     entity.finalAnswer = BigInt.fromI32(event.params.finalAnswer);
     entity.isFinalized = data.isFinalized;
+
+    entity.save();
+  }
+}
+
+export function handleMarketExpired(event: MarketExpiredEvent): void {
+  let entity = Market.load(
+    Bytes.fromByteArray(ByteArray.fromBigInt(event.params.marketId))
+  );
+  if (entity) {
+    let contract = Markets.bind(event.address);
+    let data = contract.getMarket(event.params.marketId);
+    entity.isExpired = data.isExpired;
+
+    entity.save();
+  }
+}
+
+export function handleMarketCancelled(event: MarketCancelledEvent): void {
+  let entity = Market.load(
+    Bytes.fromByteArray(ByteArray.fromBigInt(event.params.marketId))
+  );
+  if (entity) {
+    let contract = Markets.bind(event.address);
+    let data = contract.getMarket(event.params.marketId);
+    entity.isCancelled = data.isCancelled;
 
     entity.save();
   }
@@ -167,6 +204,7 @@ export function handleOrderMatched(event: OrderMatchedEvent): void {
   if (market) {
     let data = contract.getMarket(event.params.marketId);
     market.totalVolume = data.totalVolume;
+    market.marketFees = data.marketFees;
 
     market.save();
   }
@@ -199,6 +237,11 @@ export function handleOrderPlaced(event: OrderPlacedEvent): void {
   entity.save();
 
   let marketEntity = Market.load(marketId);
+
+  if (!marketEntity) {
+    marketEntity = new Market(marketId);
+  }
+
   if (marketEntity) {
     let orders: Bytes[] | null = [];
     if (event.params.orderType == 1) {

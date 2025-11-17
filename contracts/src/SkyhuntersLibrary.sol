@@ -11,8 +11,8 @@ library SkyhuntersLibrary {
     }
 
     struct TokenRequirement {
-        uint256 minAmount;
         address tokenAddress;
+        uint256 minAmount;
         bool isNFT;
     }
 
@@ -29,6 +29,7 @@ library SkyhuntersLibrary {
 
     struct Market {
         uint256 endTime;
+        uint256 proposalWindowEnds;
         uint256 totalVolume;
         uint256 marketFees;
         uint256 precision;
@@ -38,6 +39,8 @@ library SkyhuntersLibrary {
         uint8 finalAnswer;
         bool isFinalized;
         bool isBlacklisted;
+        bool isExpired;
+        bool isCancelled;
         string uri;
         uint256[] buyOrderIds;
         uint256[] sellOrderIds;
@@ -47,6 +50,7 @@ library SkyhuntersLibrary {
         uint256 yesShares;
         uint256 noShares;
         uint256[] orderIds;
+        uint256 feesPaid;
     }
 
     struct InitialLiquidity {
@@ -63,6 +67,7 @@ library SkyhuntersLibrary {
 
     struct Proposal {
         uint256 proposerBondId;
+        uint256 createdAt;
         uint256 disputeWindowEnds;
         uint256 councilWindowEnds;
         uint256 disputerBondId;
@@ -70,10 +75,10 @@ library SkyhuntersLibrary {
         uint256 noDisputeVotes;
         address proposer;
         address disputer;
+        address[] voters;
         uint8 answer;
         bool disputed;
         bool disputePassed;
-        address[] voters;
     }
 
     struct Vote {
@@ -96,8 +101,8 @@ library SkyhuntersLibrary {
         uint256 yesVotes;
         uint256 noVotes;
         address proposer;
-        bool executed;
         string uri;
+        bool executed;
     }
 
     struct Voter {

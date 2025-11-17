@@ -6,17 +6,21 @@ import "./SkyhuntersErrors.sol";
 import "./SkyhuntersLibrary.sol";
 import "./SkyhuntersProposal.sol";
 import "./SkyhuntersMarkets.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract SkyhuntersCouncil {
     SkyhuntersAccessControl public accessControl;
     SkyhuntersProposal public proposal;
     SkyhuntersMarkets public markets;
+    address public protocol;
     uint256 private _votingPeriod;
-    uint256 private _quorumThreshold;     
-    uint256 private _totalExpiredDisputes;  
-    uint256 private _minCouncilSize;     
-    uint256 private _blacklistsCounter;   
+    uint256 private _quorumThreshold;
+    uint256 private _totalExpiredDisputes;
+    uint256 private _totalResolvedDisputes;
+    uint256 private _minCouncilSize;
+    uint256 private _blacklistsCounter;
     uint256 private _penaltyForgiveCounter;
+    uint256 private _penaltyPool;
 
     mapping(address => SkyhuntersLibrary.Voter) private _voters;
     mapping(uint256 => SkyhuntersLibrary.Blacklist) private _blacklists;
@@ -80,19 +84,20 @@ contract SkyhuntersCouncil {
     constructor(
         address _accessControl,
         address _proposal,
-        address _markets,
+        address _protocol,
         uint256 votingPeriod,
         uint256 quorumThreshold
     ) {
         accessControl = SkyhuntersAccessControl(_accessControl);
         proposal = SkyhuntersProposal(_proposal);
-        markets = SkyhuntersMarkets(_markets);
         _votingPeriod = votingPeriod;
         _quorumThreshold = quorumThreshold;
         _minCouncilSize = 3;
         _penaltyForgiveCounter = 0;
         _totalExpiredDisputes = 0;
+        _totalResolvedDisputes = 0;
         _blacklistsCounter = 0;
+        protocol = _protocol;
     }
 
     function voteOnProposalDispute(
@@ -107,10 +112,12 @@ contract SkyhuntersCouncil {
             revert SkyhuntersErrors.CouncilWindowClosed();
         if (_proposalDisputeVotes[msg.sender][proposalId].voted)
             revert SkyhuntersErrors.AlreadyExists();
-            
+
         if (_voters[msg.sender].firstActivityBlock == 0) {
             _voters[msg.sender].firstActivityBlock = block.timestamp;
-            _voters[msg.sender].eligibleDisputeCount = _totalExpiredDisputes;
+            _voters[msg.sender].eligibleDisputeCount =
+                _totalResolvedDisputes +
+                _totalExpiredDisputes;
         }
 
         _proposalDisputeVotes[msg.sender][proposalId].voted = true;
@@ -140,6 +147,12 @@ contract SkyhuntersCouncil {
             revert SkyhuntersErrors.InvalidAmount();
 
         _calculateDisputeRewards(proposalId);
+
+        _totalResolvedDisputes++;
+
+        for (uint256 i = 0; i < proposalData.voters.length; i++) {
+            _voters[proposalData.voters[i]].participationPoints++;
+        }
 
         proposal.resolveDispute(proposalId);
 
@@ -302,6 +315,10 @@ contract SkyhuntersCouncil {
         accessControl = SkyhuntersAccessControl(_accessControl);
     }
 
+    function setProtocol(address _protocol) public onlyAdmin {
+        protocol = _protocol;
+    }
+
     function setProposal(address _proposal) public onlyAdmin {
         proposal = SkyhuntersProposal(_proposal);
     }
@@ -315,12 +332,27 @@ contract SkyhuntersCouncil {
         SkyhuntersLibrary.Proposal memory proposalData = proposal.getProposal(
             proposalId
         );
-        uint256 councilReward = (market.marketFees * 2000) / 10000;
+        if (proposalData.voters.length == 0) return;
+        if (market.marketFees == 0) return;
+
+        uint256 totalReward = markets.withdrawReward(
+            proposalId,
+            address(this),
+            2000
+        );
+        if (totalReward == 0) return;
+
+        uint256 baseReward = totalReward / proposalData.voters.length;
+        uint256 remainder = totalReward % proposalData.voters.length;
 
         for (uint256 i = 0; i < proposalData.voters.length; i++) {
-            _voters[proposalData.voters[i]].totalPendingRewards +=
-                councilReward /
-                proposalData.voters.length;
+            uint256 rewardPerVoter = baseReward;
+            if (remainder > 0) {
+                rewardPerVoter += 1;
+                remainder--;
+            }
+            _voters[proposalData.voters[i]]
+                .totalPendingRewards += rewardPerVoter;
         }
     }
 
@@ -355,35 +387,51 @@ contract SkyhuntersCouncil {
         uint256 finalRewards = totalRewards;
         uint256 penalty = 0;
 
-        if (_totalExpiredDisputes > 0) {
-            uint256 disputesSinceJoining = _totalExpiredDisputes - voter.eligibleDisputeCount;
-            
-            uint256 participationRatio = disputesSinceJoining > 0 
+        uint256 totalDisputes = _totalResolvedDisputes + _totalExpiredDisputes;
+        if (totalDisputes > 0) {
+            uint256 disputesSinceJoining = totalDisputes -
+                voter.eligibleDisputeCount;
+
+            uint256 participationRatio = disputesSinceJoining > 0
                 ? (voter.participationPoints * 10000) / disputesSinceJoining
                 : 10000;
 
-            if (participationRatio >= 8000) {
-                finalRewards = (totalRewards * 12000) / 10000;
-            } else if (participationRatio >= 6000) {
-                finalRewards = (totalRewards * 11000) / 10000;
-            } else if (participationRatio >= 4000) {
+            if (participationRatio >= 4000) {
                 finalRewards = totalRewards;
             } else if (participationRatio >= 2000) {
                 finalRewards = (totalRewards * 9000) / 10000;
-                penalty = totalRewards - finalRewards;
             } else {
                 finalRewards = (totalRewards * 8000) / 10000;
-                penalty = totalRewards - finalRewards;
             }
+            penalty = totalRewards - finalRewards;
         }
 
+        uint256 actualPaid = 0;
+        if (finalRewards > 0) {
+            uint256 councilBalance = IERC20(accessControl.mona()).balanceOf(
+                address(this)
+            );
+            if (finalRewards > councilBalance)
+                revert SkyhuntersErrors.InsufficientBalance();
+            IERC20(accessControl.mona()).transfer(msg.sender, finalRewards);
+            actualPaid = finalRewards;
+        }
+
+        if (penalty > 0) {
+            _penaltyPool += penalty;
+        }
         voter.totalPendingRewards = 0;
 
-        if (finalRewards > 0) {
-            markets.withdrawReward(0, msg.sender, finalRewards);
-        }
+        emit RewardsClaimed(msg.sender, actualPaid, penalty);
+    }
 
-        emit RewardsClaimed(msg.sender, finalRewards, penalty);
+    function withdrawPenaltyPool(uint256 amount) external onlyAdmin {
+        if (amount == 0) revert SkyhuntersErrors.InvalidAmount();
+        if (amount > _penaltyPool)
+            revert SkyhuntersErrors.InsufficientBalance();
+
+        _penaltyPool -= amount;
+        IERC20(accessControl.mona()).transfer(protocol, amount);
     }
 
     function getVoter(
@@ -396,8 +444,20 @@ contract SkyhuntersCouncil {
         return _totalExpiredDisputes;
     }
 
+    function getTotalResolvedDisputes() external view returns (uint256) {
+        return _totalResolvedDisputes;
+    }
+
+    function getPenaltyPool() external view returns (uint256) {
+        return _penaltyPool;
+    }
+
     function getVotingPeriod() external view returns (uint256) {
         return _votingPeriod;
+    }
+
+    function getMinCouncilSize() external view returns (uint256) {
+        return _minCouncilSize;
     }
 
     function getQuorumThreshold() external view returns (uint256) {
@@ -443,9 +503,5 @@ contract SkyhuntersCouncil {
 
     function getPenaltyForgiveCounter() public view returns (uint256) {
         return _penaltyForgiveCounter;
-    }
-
-    function getParameters() external view returns (uint256, uint256, uint256) {
-        return (_votingPeriod, _quorumThreshold, _minCouncilSize);
     }
 }

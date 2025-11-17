@@ -12,7 +12,6 @@ contract SkyhuntersProposal {
     SkyhuntersAccessControl public accessControl;
     SkyhuntersMarkets public markets;
     SkyhuntersCouncil public council;
-    IERC20 public monaToken;
     uint256 private _disputeWindow;
     uint256 private _councilWindow;
     uint256 private _baseBondAmount;
@@ -65,14 +64,10 @@ contract SkyhuntersProposal {
 
     constructor(
         address _accessControl,
-        address _markets,
-        address _monaToken,
         uint256 disputeWindow,
         uint256 councilWindow
     ) {
         accessControl = SkyhuntersAccessControl(_accessControl);
-        markets = SkyhuntersMarkets(_markets);
-        monaToken = IERC20(_monaToken);
         _disputeWindow = disputeWindow;
         _councilWindow = councilWindow;
         _baseBondAmount = 1 * 10 ** 18;
@@ -88,17 +83,32 @@ contract SkyhuntersProposal {
         if (_proposals[marketId].proposer != address(0))
             revert SkyhuntersErrors.AlreadyExists();
         if (answer > 1) revert SkyhuntersErrors.InvalidResolution();
+        if (monaAmount < _baseBondAmount) revert SkyhuntersErrors.InvalidAmount();
+
+        SkyhuntersLibrary.Market memory market = markets.getMarket(marketId);
+        if (market.creator == address(0)) revert SkyhuntersErrors.InvalidMarket();
+        if (block.timestamp < market.endTime) revert SkyhuntersErrors.MarketNotEnded();
+        if (block.timestamp >= market.proposalWindowEnds) revert SkyhuntersErrors.ProposalNotReady();
+        if (market.isExpired) revert SkyhuntersErrors.MarketNotExpired();
+        if (market.isBlacklisted) revert SkyhuntersErrors.Unauthorized();
+        if (market.isCancelled) revert SkyhuntersErrors.Unauthorized();
+        if (market.isFinalized) revert SkyhuntersErrors.MarketFinalized();
 
         if (_reputations[msg.sender].firstActivityBlock == 0) {
             _reputations[msg.sender].firstActivityBlock = block.timestamp;
         }
 
         uint256 bondId = _createBond(monaAmount);
+
+        uint256 windowStart = block.timestamp > market.endTime ? block.timestamp : market.endTime;
+        uint256 disputeWindowEnds = windowStart + _disputeWindow;
+
         _proposals[marketId] = SkyhuntersLibrary.Proposal({
             proposer: msg.sender,
             answer: answer,
             proposerBondId: bondId,
-            disputeWindowEnds: block.timestamp + _disputeWindow,
+            createdAt: block.timestamp,
+            disputeWindowEnds: disputeWindowEnds,
             councilWindowEnds: 0,
             disputed: false,
             disputer: address(0),
@@ -115,7 +125,11 @@ contract SkyhuntersProposal {
     function _createBond(uint256 monaAmount) internal returns (uint256) {
         if (monaAmount == 0) revert SkyhuntersErrors.InvalidAmount();
 
-        monaToken.transferFrom(msg.sender, address(this), monaAmount);
+        IERC20(accessControl.mona()).transferFrom(
+            msg.sender,
+            address(this),
+            monaAmount
+        );
         _totalBondsHeld += monaAmount;
 
         _bondCounter++;
@@ -134,6 +148,7 @@ contract SkyhuntersProposal {
         if (proposal.proposer == address(0))
             revert SkyhuntersErrors.NoProposal();
         if (proposal.disputed) revert SkyhuntersErrors.AlreadyDisputed();
+
         if (block.timestamp > proposal.disputeWindowEnds)
             revert SkyhuntersErrors.DisputeWindowClosed();
 
@@ -190,7 +205,11 @@ contract SkyhuntersProposal {
         _refundBond(proposal.disputerBondId, proposal.disputer);
 
         council.processExpiredDisputeParticipation(proposalId);
-        markets.finalize(proposalId, proposal.answer);
+
+        SkyhuntersLibrary.Market memory market = markets.getMarket(proposalId);
+        if (!market.isBlacklisted && !market.isExpired) {
+            markets.finalize(proposalId, proposal.answer);
+        }
 
         emit ProposalResolved(proposalId, 0, proposal.answer);
     }
@@ -201,10 +220,14 @@ contract SkyhuntersProposal {
         if (proposal.proposer == address(0))
             revert SkyhuntersErrors.NoProposal();
         if (proposal.disputed) revert SkyhuntersErrors.AlreadyDisputed();
+
         if (block.timestamp < proposal.disputeWindowEnds)
             revert SkyhuntersErrors.ProposalNotReady();
 
-        markets.finalize(proposalId, proposal.answer);
+        SkyhuntersLibrary.Market memory market = markets.getMarket(proposalId);
+        if (!market.isBlacklisted && !market.isExpired) {
+            markets.finalize(proposalId, proposal.answer);
+        }
 
         _refundBond(proposal.proposerBondId, proposal.proposer);
         _reputations[proposal.proposer].successfulProposals++;
@@ -213,15 +236,18 @@ contract SkyhuntersProposal {
             proposal.proposer,
             block.timestamp - markets.getMarket(proposalId).endTime
         );
-        if (rewardPercentage > 0) {
-            uint256 reward = markets.withdrawReward(
+        uint256 reward = 0;
+        if (
+            rewardPercentage > 0 && markets.getMarket(proposalId).marketFees > 0
+        ) {
+            reward = markets.withdrawReward(
                 proposalId,
                 proposal.proposer,
                 rewardPercentage
             );
-
-            emit ProposalResolved(proposalId, reward, proposal.answer);
         }
+
+        emit ProposalResolved(proposalId, reward, proposal.answer);
     }
 
     function resolveDispute(uint256 proposalId) external onlyCouncilContract {
@@ -235,10 +261,10 @@ contract SkyhuntersProposal {
         bool proposerWins;
 
         if (proposal.yesDisputeVotes > proposal.noDisputeVotes) {
-            finalAnswer = proposal.answer;
+            finalAnswer = proposal.answer == 1 ? 0 : 1;
             proposerWins = false;
         } else {
-            finalAnswer = proposal.answer == 1 ? 0 : 1;
+            finalAnswer = proposal.answer;
             proposerWins = true;
         }
 
@@ -257,7 +283,10 @@ contract SkyhuntersProposal {
                 proposal.proposer,
                 block.timestamp - markets.getMarket(proposalId).endTime
             );
-            if (rewardPercentage > 0) {
+            if (
+                rewardPercentage > 0 &&
+                markets.getMarket(proposalId).marketFees > 0
+            ) {
                 reward = markets.withdrawReward(
                     proposalId,
                     proposal.proposer,
@@ -279,7 +308,10 @@ contract SkyhuntersProposal {
                 proposal.disputer,
                 block.timestamp - markets.getMarket(proposalId).endTime
             );
-            if (rewardPercentage > 0) {
+            if (
+                rewardPercentage > 0 &&
+                markets.getMarket(proposalId).marketFees > 0
+            ) {
                 reward = markets.withdrawReward(
                     proposalId,
                     proposal.disputer,
@@ -288,7 +320,10 @@ contract SkyhuntersProposal {
             }
         }
 
-        markets.finalize(proposalId, finalAnswer);
+        SkyhuntersLibrary.Market memory market = markets.getMarket(proposalId);
+        if (!market.isBlacklisted && !market.isExpired) {
+            markets.finalize(proposalId, finalAnswer);
+        }
 
         emit ProposalResolved(proposalId, reward, finalAnswer);
     }
@@ -300,7 +335,7 @@ contract SkyhuntersProposal {
 
         uint256 amount = bond.monaAmount;
         _totalBondsHeld -= amount;
-        monaToken.transfer(recipient, amount);
+        IERC20(accessControl.mona()).transfer(recipient, amount);
 
         delete _bonds[bondId];
     }
@@ -313,7 +348,7 @@ contract SkyhuntersProposal {
         uint256 amount = bond.monaAmount;
         _totalBondsHeld -= amount;
         bond.isSlashed = true;
-        monaToken.transfer(recipient, amount);
+        IERC20(accessControl.mona()).transfer(recipient, amount);
     }
 
     function setCouncil(address _council) external onlyAdmin {

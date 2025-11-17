@@ -7,7 +7,6 @@ import {
 } from "../generated/Proposal/Proposal";
 import { Market, Proposal, Bond, User } from "../generated/schema";
 import { Markets } from "../generated/Markets/Markets";
-import { Council } from "../generated/Council/Council";
 
 export function handleProposalCreated(event: ProposalCreatedEvent): void {
   let entity = new Proposal(
@@ -38,7 +37,7 @@ export function handleProposalCreated(event: ProposalCreatedEvent): void {
   bond.monaAmount = bondData.monaAmount;
   bond.isSlashed = false;
   bond.save();
-
+  entity.market =  Bytes.fromByteArray(ByteArray.fromBigInt(event.params.proposalId));
   entity.save();
 
   let market = Market.load(

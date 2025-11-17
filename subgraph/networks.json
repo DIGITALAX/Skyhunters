@@ -1,17 +1,17 @@
 {
-  "lens-testnet": {
+  "lens": {
     "AccessControl": {
-      "address": "0x2cF8A4696010066AB7035328BeC209eCB4d93Fb8",
-      "startBlock": 4129101
+      "address": "0x12b857621B9689eb2c0b22FA41c4A551F7Cb3686",
+      "startBlock": 5058368
     },
     "Markets": {
-      "address": "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+      "address": "0x5fCB37cB35B4Dc6dc566fe0bAba6FE4F9568cb41"
     },
     "Proposal": {
-      "address": "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+      "address": "0x21b002F775E14D02130A4FfC0741D5444673025d"
     },
     "Council": {
-      "address": "0x37f11Ca71E0d705582fE5642dFb042f889470731"
+      "address": "0xda85e9ba790875ab79C9622F6420c35488904f15"
     }
   }
 }
